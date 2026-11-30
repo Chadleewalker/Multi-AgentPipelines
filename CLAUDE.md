@@ -285,9 +285,15 @@ the pipeline working on the pipeline's own code. The rules:
   only: run it if you touch `.claude/` or `.codex/`, because a committed agent hook runs
   inside this container, where there is no `bd` — and
   `sh scripts/test-network-names.sh` (`tests/unit/network-names.test.js`), which computes
-  names and runs a recording stand-in for `scripts/pipeline-net.sh`: run it if you touch
-  `runner/config.js`, `runner/preflight.js` or either network script, because a run that
-  falls back to the shared network destroys a concurrent run's route out — and
+  names and runs a recording stand-in for `scripts/pipeline-net.sh` and
+  `scripts/egress-check.sh`: run it if you touch `runner/config.js`, `runner/preflight.js` or
+  either network script, because a run that falls back to the shared network destroys a
+  concurrent run's route out, and because `netEnv` is also the one seam that hands the three
+  `PIPELINE_ENDPOINT_*` variables down — the recorder tells *absent* from *empty* on purpose,
+  since those variables decide a run's mode and `netEnv` spreads the runner's own
+  environment, so declining to set them where they must be DELETED leaves a stale value free
+  to aim this run's proxy rules and this run's gate at an address no config named, with every
+  behavioural test still green (change-log row `model-endpoint`) — and
   `sh scripts/test-proxy-rules.sh` (`tests/unit/proxy-rules.test.js`), which calls
   `scripts/proxy-rules.js` directly and drives a COPY of `scripts/pipeline-net.sh` in a
   throwaway root with a recording stand-in for `docker` first on `PATH`: run it if you touch

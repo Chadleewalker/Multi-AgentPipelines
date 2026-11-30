@@ -721,7 +721,16 @@ source of truth.
    proxy itself: squid marks its own error pages with an `X-Squid-Error` header, which is
    what tells a dead endpoint behind a live proxy apart from a live one. The credential is
    not sent — an endpoint's own "refused without a key" reply proves it is up. Each probe
-   is bounded at 10 seconds. Dependencies are baked into
+   is bounded at 10 seconds. **The gate reads the endpoint from the same three variables the
+   network script does, and refuses one or two of the three the same way**: the two scripts
+   share one rule for what "an endpoint" is, so neither can fall back to the Anthropic
+   probes on a half-configured run. **A failing gate names its mode in the reason it aborts
+   with**, because the proxy rules, the network and a model server on the operator's own LAN
+   are three different things to go and look at. `runner/preflight.js` is the one seam that
+   hands the endpoint down — derived from the config's URL, with a port defaulted by scheme
+   when the URL names none, and with the three variables *deleted* from the environment the
+   scripts are handed in default mode, so an inherited value can never decide a run's mode.
+   Dependencies are baked into
    the image at planning time (see 3.4). Knowledge gaps are mitigated in the repo
    (vendored docs, `CLAUDE.md` conventions, API details attached to the issue at planning
    time). Tasks needing live internet research belong in the interactive queue, not the

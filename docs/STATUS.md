@@ -1285,6 +1285,91 @@ body says which mode produced the run. That is (C2). Neither is reachable
 today, because no run config may name an endpoint until all five have merged — which is
 exactly why the sequencing in change-log row `model-endpoint` is written down.
 
+## Endpoint mode, part three: preflight hands the endpoint down, and the gate becomes mode-aware (`repo-llf`, 2026-11-30)
+
+**The third of the five tasks change-log row `model-endpoint` declares is built** — that
+row's (B2). `runner/preflight.js` now derives `PIPELINE_ENDPOINT_SCHEME` / `_HOST` / `_PORT`
+from `modelEndpoint.url` and hands them to `scripts/pipeline-net.sh` *and* to
+`scripts/egress-check.sh`, and the gate, handed them, probes the endpoint instead of
+Anthropic. With `repo-b30`'s generator and `repo-1t1`'s launch already in, this is the task
+that makes the three halves agree about one destination.
+
+**The handoff is one function in one seam.** `netEnv(cfg)` already owned the network, proxy
+and port; the endpoint rides along it for the same reason — the mode is a property of the
+*run*, so `networkUp`, `networkDown` and `egressCheck` must not be able to disagree about
+it. The port is the half worth stating: a URL naming none gets 80 for `http` and 443 for
+`https`, because what the proxy allows is a host-and-port **pair** and there is no "any
+port" to fall back on. The host is **the URL parser's address, never the written one** —
+`10.4.19` is handed down as 10.4.0.19 — which is the same reading `repo-1t1`'s accept/refuse
+table judged the config by, so the gate and the generated rules cannot disagree with it.
+
+**Default mode means the three variables are ABSENT, not empty, and that is a deletion
+rather than a decline-to-set.** `netEnv` spreads the runner's own environment, and the
+reference host is exactly the sort of machine that has a stale `PIPELINE_ENDPOINT_HOST`
+exported in a shell somewhere. Both scripts read `""` as "no endpoint", so an empty string
+would still read correctly — a stale *value* would not, and it would aim this run's proxy
+rules and this run's gate at an address no config ever named, with every test green.
+
+**The gate.** Handed no endpoint, `scripts/egress-check.sh` issues byte for byte the docker
+call and the four probes it always did; that is a guard in the frozen suite, compared
+against literals copied from the fork point. Handed an endpoint, it makes five requests and
+*then* reaches a verdict, so a failure names everything that is wrong rather than only the
+first thing: the endpoint through the proxy, `api.anthropic.com`, `github.com` and
+`registry.npmjs.org` through the proxy, and one request with no proxy at all. **In endpoint
+mode `api.anthropic.com` moves from the destination that must answer to a destination that
+must be blocked** — a reachable Anthropic address there means the run has two routes out,
+which is hard rule 6 broken while everything still works.
+
+**"Answers" is the part that needed a decision, and squid supplies it.** A dead endpoint
+behind a live proxy and a live endpoint both produce an HTTP response, and a status code
+cannot tell them apart — the proxy's `ERR_CONNECT_FAIL` page is a 503 and an overloaded
+model server's own answer may also be a 503. The marker is the `X-Squid-Error` header: the
+probe reads it with `curl -w "%{http_code}|%header{X-Squid-Error}"` and treats a non-empty
+marker as *no answer*, so a 503 the endpoint produced itself passes and a 503 the proxy
+produced does not. **The key is never sent**: an endpoint's own "refused without a key" 401
+proves it is up, and a gate that authenticated would put the run's one secret on the wire
+before any task had been claimed.
+
+**One flag in there is load-bearing and invisible from a working run.** The endpoint request
+names the proxy with `-x "$HTTP_PROXY"` rather than leaning on the proxy variables, because
+**curl deliberately ignores upper-case `HTTP_PROXY` for an `http://` URL** — and the upper-
+case name is what the container is handed, since it is what the CLI reads. A plain
+`curl http://…` would go *direct*, be refused by the closed network, and fail the gate on
+every `http` endpoint run, with the proxy and the rules both perfectly fine. The frozen
+suite's stand-in `curl` models that rule specifically and says so in the failure text.
+
+**A failing gate names its mode.** Default mode keeps its reason word for word (`egress
+check failed — allowlist not in force: …`, pinned by a guard); endpoint mode gets a distinct
+one naming the model endpoint, because the proxy rules, the network and a model server on
+the operator's own LAN are three different places to go and look. Both abort before any
+Beads call and both release the project lock, as every gate after the lock already did.
+
+Frozen suite `tests/acceptance/repo-llf/` (263 checks) — `c1-c2-handoff.js` (exactly the
+three variables, the configured values winning over the runner's own environment, and their
+absence in default mode), `c3-preflight-reason.js` (the mode-aware reason through the real
+`preflight()`, with the docker gates answered in process), `c4-egress-endpoint.js`,
+`guard-c2-c5-preflight-default.js`, `guard-c5-egress-default.js`. **The two egress files RUN
+the probe rather than reading it**: a stand-in `docker` executes the `sh -c` text in a clean
+environment holding only the `-e` variables, against a stand-in `curl` that answers from a
+scenario — which is why the upper-case-`HTTP_PROXY` rule is a test result here and not a
+comment. The handoff contract is carried forward by **`scripts/test-network-names.sh` /
+`tests/unit/network-names.test.js`** (59 checks, up from 37), whose recorder now tells
+*absent* from *empty* and lists every `PIPELINE_ENDPOINT_*` name the scripts were handed.
+Ten one-line mutations were run against both suites before shipping and every one of them
+turns checks red — including the two that are easiest to ship by accident: declining to set
+the endpoint variables instead of deleting them, and dropping `-x` from the endpoint
+request.
+
+**What a merge still owes:** `bash scripts/test-all.sh` on the reference host — the Docker
+suites that drive `scripts/egress-check.sh` for real (`scripts/test-egress-check.sh`,
+`scripts/test-egress.sh`) cannot run in a task container, and the default-mode half of this
+task is exactly what they cover. Still unproven until the live trial, as change-log row
+`model-endpoint` already records: that the real squid enforces the generated rule text. An
+endpoint-mode run is now wired end to end for *launching*, but (C1) — the rate-limit probe,
+still Claude-only in `runner/pause.js` — and (C2) — the manifest, report and PR body, which
+still say nothing about the mode — remain, and no run config may name an endpoint until all
+five have merged.
+
 ## What's next
 
 **The queue drained again on 2026-07-26**, after `repo-4l8` (the epic filter, planned and

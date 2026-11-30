@@ -274,6 +274,16 @@ shared, and the rule text for that one pair is generated on the host at run star
 endpoint named, nothing is generated, nothing is mounted, and the baked-in allowlist above
 is what runs.
 
+**The one allowed arrow out of `PX` is proven before the run starts, by the same gate in
+either mode.** The pre-run egress check launches one throwaway container on this run's
+network and asks it to reach the mode's allowed destination and fail to reach anything
+else — in endpoint mode that is the endpoint, with the Anthropic names now among the hosts
+that must be refused, and "reached" means an answer the endpoint produced rather than one
+of `PX`'s own error pages. It is the only endpoint check there is, it runs before the first
+task-list call, and a failure aborts the run naming which mode's route was missing. So a
+run that would have drawn the arrow wrongly draws nothing at all (change-log row
+`model-endpoint`).
+
 **The "exactly one credential" in the sentence above is the one the mode names, and the
 launch is where the swap happens.** In default mode the runner passes
 `CLAUDE_CODE_OAUTH_TOKEN`; in endpoint mode it passes `ANTHROPIC_API_KEY`, whose value it
