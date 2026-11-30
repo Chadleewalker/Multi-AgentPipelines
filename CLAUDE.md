@@ -97,12 +97,14 @@ bash scripts/e2e.sh            # add --keep to leave branches and PRs up for ins
 bash scripts/test-verifier.sh
 bash scripts/test-runner-container.sh
 
-# the seventeen suites that need no Docker — seconds, safe to run anywhere, even in a container
+# the nineteen suites that need no Docker — seconds, safe to run anywhere, even in a container
 bash scripts/test-runner-memory.sh
 bash scripts/test-changelog.sh     # DESIGN.md §12 row identity (CHANGELOG_FILE re-aims it)
 bash scripts/test-sanitize.sh      # publication hygiene (SANITIZE_FIXTURE_DIR re-aims it)
 bash scripts/test-agent-hooks.sh   # no tracked agent hooks (AGENT_HOOKS_FIXTURE_DIR re-aims it)
 bash scripts/test-network-names.sh # per-project network + proxy names (§4.8) reach the scripts
+bash scripts/test-proxy-rules.sh   # endpoint mode's proxy rules (§4.8) — the text, the mount, the refusal (change-log row `model-endpoint`)
+bash scripts/test-harness.sh       # captured progress, explicit runner failures, owned proxy image selection
 bash scripts/test-lock.sh          # the per-project run lock (§4.12) — refuse, take over, release
 bash scripts/test-sweep-hygiene.sh # what the sweep reclaims after a suite, and what it must not touch
 bash scripts/test-concurrency.sh   # the §7 concurrency knob — the bound, the worker pool, result order
@@ -285,6 +287,16 @@ the pipeline working on the pipeline's own code. The rules:
   names and runs a recording stand-in for `scripts/pipeline-net.sh`: run it if you touch
   `runner/config.js`, `runner/preflight.js` or either network script, because a run that
   falls back to the shared network destroys a concurrent run's route out — and
+  `sh scripts/test-proxy-rules.sh` (`tests/unit/proxy-rules.test.js`), which calls
+  `scripts/proxy-rules.js` directly and drives a COPY of `scripts/pipeline-net.sh` in a
+  throwaway root with a recording stand-in for `docker` first on `PATH`: run it if you touch
+  either of those two files, because in endpoint mode the generated rule text is the only
+  thing between a run's endpoint credential and every other destination on the network, and
+  a regression there is silent — the proxy starts, the run works, and the route out is wider
+  than §4.8 says. It also pins structurally what no behavioural check can reach: that
+  `MSYS_NO_PATHCONV=1` sits on the docker call and never script-wide, since script-wide it
+  reaches the `node` call too and the generator then cannot open its own path on the Windows
+  host — and
   `sh scripts/test-lock.sh` (`tests/unit/lock.test.js`), which locks temp directories under
   a temp pipeline root: run it if you touch `runner/lock.js`, `runner/preflight.js`'s gate
   order or `runner/run.js`'s exit path, because a lock that stops being the *first* gate,

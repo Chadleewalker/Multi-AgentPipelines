@@ -686,6 +686,12 @@ source of truth.
      when they are absent. One or two of the three is a defect upstream, and starting the
      network refuses it by name before any docker command, so it can never fall back
      silently to the Anthropic rules; taking the network down is never refused.
+     **A variable carrying the empty string counts as absent** — an exported-but-unset
+     variable is the ordinary way a caller passes "no endpoint", and reading `""` as a
+     value would generate rules naming an empty host, which squid would reject for reasons
+     of its own. The generator is `scripts/proxy-rules.js`, called with `node` from
+     `scripts/` and depending on nothing outside node's built-ins, so the two directories
+     the network script needs are the only ones it needs.
    - **Which addresses a config may name.** `https` to any host that is not the same
      machine. Unencrypted `http` only to a private-range IPv4 address written as numbers
      (10.x.x.x, 172.16–31.x.x, 192.168.x.x): the credential then crosses the local network
