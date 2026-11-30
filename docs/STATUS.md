@@ -4,7 +4,7 @@ Where the build actually is. Update this when something changes — it is the fi
 session reads to pick up the thread, and unlike a machine-local memory folder it travels
 with the repo.
 
-_Last updated: 2026-11-03_
+_Last updated: 2026-11-30_
 
 ## Where things stand
 
@@ -1142,11 +1142,14 @@ That last one is the only end-to-end check of the production path.
 
 **The first of the five tasks change-log row `model-endpoint` declares is built.** That
 row's (B1): a host-side generator for the proxy's rule text, and a network script that
-mounts it when, and only when, it is handed an endpoint. Nothing yet reads a
-`modelEndpoint` key — the config, preflight, the egress check, the pause probe and the run
-record are (A), (B2), (C1) and (C2), still unbuilt, and **no run config names
-`modelEndpoint` until all five have merged.** Until then endpoint mode is reachable only by
-handing the three variables to `scripts/pipeline-net.sh` by hand.
+mounts it when, and only when, it is handed an endpoint. At the time of this task nothing
+read a `modelEndpoint` key at all, and endpoint mode was reachable only by handing the
+three variables to `scripts/pipeline-net.sh` by hand. (The first half changed with
+`repo-1t1`, the next section: the key is read, validated and honoured by the container
+launch. **Nothing yet hands the endpoint to the network script from inside a run** — that
+is (B2), along with the mode-aware egress check, and (C1) and (C2) follow it. So an
+endpoint-mode run still launches containers onto the *baked-in Anthropic* proxy rules, and
+**no run config names `modelEndpoint` until all five have merged.**)
 
 `scripts/proxy-rules.js` exports `proxyRules({ scheme, host, port })` and returns the whole
 squid configuration as one LF string. Ten directives, fixed order; two of them vary.
@@ -1197,6 +1200,90 @@ a real sweep proves the MSYS details and that no Docker suite regressed. And the
 the row records as unproven until the live trial stay unproven: **that a real squid refuses
 what this rule text says it refuses**, and that Claude Code runs cleanly with every
 Anthropic address blocked.
+
+## Endpoint mode, part two: the config key and what the container receives (`repo-1t1`, 2026-11-30)
+
+**The second of the five tasks change-log row `model-endpoint` declares is built** — that
+row's (A). A run config may now carry `modelEndpoint`, `loadConfig` validates it and the
+launch honours it. **A config that names no endpoint is byte-for-byte the pipeline it was:**
+same launch arguments, same token gate, same log lines, and `cfg.modelEndpoint` simply
+undefined. That is a guard in the frozen suite and a literal argument list in the
+re-runnable one, not a claim.
+
+`modelEndpoint` is `{ url, model, streamIdleTimeoutMs, byteStreamIdleTimeoutMs }`. `url`
+and `model` are required; each timeout is an optional positive whole number and loads as
+1800000. **Every refusal names its field as `modelEndpoint.<field>` and none of them echoes
+the URL** — a refused URL may be the one carrying a user name or a password, and these
+messages reach stderr and `run.log`; where an address is worth naming, the message carries
+`<protocol>//<host>`, which the parser has already stripped of any user info.
+
+**Which addresses load, and the one thing to know about how.** `https` to any host that is
+not this machine; unencrypted `http` only to a private-range IPv4 address written as
+numbers. `localhost` and 127.x.x.x are refused in both schemes, as are a URL carrying
+credentials and anything that is not a URL. **Classification is done on the host WHATWG's
+URL parser produces, never on the string the config wrote** — and that is the whole of the
+correctness here, because the parser rewrites more than it looks like: `127.1` becomes
+127.0.0.1, `[::ffff:127.0.0.1]` becomes the hex form `::ffff:7f00:1`, `10.4.19` becomes the
+private address 10.4.0.19, and **`010.1.2.3` becomes 8.1.2.3 — a PUBLIC address** that an
+implementation reading the written octets would wave through as private. Those four are
+fixtures in the re-runnable suite for exactly that reason. Worth recording so nobody
+"hardens" it later: the parser is itself the strict validator (it rejects `10.4.19.256` and
+`10.4.19.7.8` outright), so the strict four-octet regex in `runner/config.js` is a second
+line of defence and **loosening it alone is not observable** — proven by mutation, not by
+reading. No refusal or acceptance asks a resolver anything; the suite wraps `dns` and
+counts.
+
+**The credential.** `runner/config.js` exports `loadEndpointKey(repoRoot)`, the twin of
+`loadToken`: the same git-ignored `.env.pipeline`, the same file-over-environment
+precedence, the same empty string when there is none. They stay two readers rather than one
+with a mode flag, because **endpoint mode must not be able to fall back to a subscription
+token that merely happens to be lying around** — a run with two credentials has two routes
+out. `runner/run.js` picks one by the presence of `cfg.modelEndpoint`, ahead of preflight
+and so ahead of the project lock and every Beads call, and refuses a missing key by name
+(`PIPELINE_ENDPOINT_KEY`). Whichever one is loaded travels down the path the token already
+travelled, in the existing `token` option.
+
+**The launch.** In endpoint mode `runner/container.js` adds `ANTHROPIC_BASE_URL`, the two
+timeouts under Claude Code's own two variable names,
+`CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`, `PIPELINE_MODEL` from `modelEndpoint.model`
+(the top-level `model` key is *not* used — an endpoint that accepts any requested name would
+otherwise record a local-model run under a Claude model id), and `ANTHROPIC_API_KEY` **by
+name with no value**. The value crosses only in the environment the docker call is spawned
+with, where the other mode's variables are **deleted rather than merely left unset**: that
+object starts as a copy of the runner's own environment, and the reference host routinely
+holds a subscription token. `pipeline/entrypoint.sh` is unchanged and knows nothing of the
+mode — the container reads the standard Claude Code variables either way, which is pinned
+structurally so a later task does not quietly teach it.
+
+Frozen suite `tests/acceptance/repo-1t1/` — `endpoint-config.js` (the accept/refuse table),
+`endpoint-launch.js` (the launch arguments, the spawn environment, `loadEndpointKey`),
+`endpoint-run-gate.js` (the credential gate through the real `main()` as a child process),
+`guard-default-mode.js` (default mode against a literal argument list and the unchanged
+token gate). Because a frozen directory is an artifact of a finished task and is never
+re-run, the contract is carried forward by **`scripts/test-model-endpoint.sh` /
+`tests/unit/model-endpoint.test.js`, the twentieth Docker-free suite** (123 checks), which
+adds the parser-normalisation fixtures above and drives the gate in both modes and both
+directions. Twelve one-line mutations were run against it before shipping; eleven turn
+checks red and the twelfth is the loose-regex case recorded above as unobservable.
+
+**What a merge still owes, because no frozen test can carry it:** run
+`bash scripts/test-all.sh` on the reference host, and the one fact the task spec assigns to
+the live trial — **that `main()` hands the KEY, and not the token, all the way down to a
+real launch.** The gate and the launch are each proven here, separately; only a real run
+joins them. Also still true of the whole row: an endpoint-mode run is not yet usable
+end to end, because (B2) has not taught preflight to point the proxy at the endpoint.
+
+**Two things this task deliberately left standing, so the next one does not have to
+rediscover them.** `runner/pause.js` is still Claude-only: the rate-limit probe spawns
+`claude` with `CLAUDE_CODE_OAUTH_TOKEN`, and because the run's one credential travels down
+the existing `token` path, an endpoint-mode park would hand it the *endpoint key* under the
+*subscription token's* name. Nothing in the (A) criteria covers it and `runner/pause.js` was
+not in scope; (C1) owns it, and §4.7 already says what it becomes — a plain reachability
+request. Second, the manifest row's `model` still comes from `artifacts.status.model` —
+the id the *container* resolved — and `runner/report.js` prints that; neither it nor the PR
+body says which mode produced the run. That is (C2). Neither is reachable
+today, because no run config may name an endpoint until all five have merged — which is
+exactly why the sequencing in change-log row `model-endpoint` is written down.
 
 ## What's next
 
@@ -1340,9 +1427,10 @@ design's central bet, and it is the first day it paid out repeatedly.
 
 ## Test suites
 
-All but nineteen drive real Docker and share one network, so they must never run concurrently
+All but twenty drive real Docker and share one network, so they must never run concurrently
 (`test-runner-memory.sh`, `test-changelog.sh`, `test-sanitize.sh`,
-`test-agent-hooks.sh`, `test-network-names.sh`, `test-proxy-rules.sh`, `test-lock.sh`,
+`test-agent-hooks.sh`, `test-network-names.sh`, `test-proxy-rules.sh`,
+`test-model-endpoint.sh`, `test-lock.sh`,
 `test-sweep-hygiene.sh`, `test-concurrency.sh`, `test-pause-gate.sh`,
 `test-sweep-assertions.sh`, `test-trace.sh`, `test-verdict.sh`, `test-audit-runs.sh` and
 `test-scope-gate.sh`, `test-workspace-cleanup.sh`, `test-forge.sh`, and
@@ -1376,6 +1464,7 @@ editing the sweep. Flags: `--list`, `--only <substr>`, `--skip <substr>`, `--fai
 | `scripts/test-agent-hooks.sh` | container hygiene — no tracked file configures an agent hook |
 | `scripts/test-network-names.sh` | per-project network and proxy names — derivation, and that they reach the scripts |
 | `scripts/test-proxy-rules.sh` | endpoint mode's proxy rules (change-log row `model-endpoint`) — the exact directives for an `http` and an `https` endpoint, `dst` vs `dstdomain` against hosts that only look numeric, a refusal rather than a configuration for junk, the mount appearing on the one `docker run -d` with the image still last, default mode generating and mounting nothing, and a partial endpoint named and refused before any docker command |
+| `scripts/test-model-endpoint.sh` | endpoint mode's config key and container launch (change-log row `model-endpoint`) — the accept/refuse table classified on the parsed host rather than the written string, refusals naming `modelEndpoint.<field>` and echoing no credential, both timeouts defaulting to 1800000, the endpoint settings and `ANTHROPIC_API_KEY` by name in the launch arguments with the value only in the spawn environment, each mode deleting the other's credential from it, the default-mode argument list against a literal, and the credential gate through the real `main()` in both modes and both directions |
 | `scripts/test-harness.sh` | portable captured progress, explicit runner/copier failures, owned proxy image selection and cleanup, and refusal of occupied verification resources; offline Docker function recorder |
 | `scripts/test-lock.sh` | the per-project run lock — refusal, path identity, takeover, release |
 | `scripts/test-sweep-hygiene.sh` | sweep hygiene — what the sweep reclaims after a suite, what it must never touch, and that reclaiming changes no verdict |
@@ -1391,7 +1480,7 @@ editing the sweep. Flags: `--list`, `--only <substr>`, `--skip <substr>`, `--fai
 | `scripts/test-workspace-cleanup.sh` | runner clone cleanup on setup failure, task completion, and error; explicit keep behavior; PR verifier task and fork-point worktree cleanup |
 | `scripts/test-uninstall-write-protection.sh` | retired host-hook removal preserves unrelated settings, backs up the exact before bytes, refuses ambiguous layouts and drift, and supports recovery |
 
-**`scripts/test-runner-memory.sh` is one of the nineteen suites that need no Docker**
+**`scripts/test-runner-memory.sh` is one of the twenty suites that need no Docker**
 (repo-dhp): it
 drives both §3.6 memory channels plus the `shouldFileMemory` outcome gate through the
 `PIPELINE_BD_CMD` seam, so it runs anywhere — including inside a task container, where
