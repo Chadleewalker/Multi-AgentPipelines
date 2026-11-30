@@ -261,11 +261,26 @@ side by side, and neither one's `up` or `down` touches the other's plumbing (cha
 row `repo-jur`). The proxy *image* is shared; only the running container and the network
 are per project.
 
+**In endpoint mode the box marked "The three anthropic.com endpoints" is replaced by one
+host-and-port pair** — the model endpoint the run config named — and the Anthropic names
+move into the refused box with everything else (DESIGN.md §4.8, "Endpoint mode";
+change-log row `model-endpoint`). The arrows are otherwise identical: a run is in default
+mode or in endpoint mode, decided once by the presence of one config key, and the two
+routes are never combined, so there is only ever one allowed arrow out of `PX`. The
+replacement is mechanical rather than structural: the proxy image is unchanged and still
+shared, and the rule text for that one pair is generated on the host at run start
+(`scripts/proxy-rules.js`) under the git-ignored `runs/` and bind-mounted at
+`/etc/squid/squid.conf`, so no user's address is ever baked into the shared image. With no
+endpoint named, nothing is generated, nothing is mounted, and the baked-in allowlist above
+is what runs.
+
 A specialist that needs a different model or a different tool changes nothing structural:
 the coding agent is already swappable through `agentCommand` → `PIPELINE_AGENT_CMD`, and
 the contract is only "a shell command that reads a prompt on stdin and edits files." A
-non-Anthropic tool would additionally need its domain added to the allowlist — the one
-place the closed-network policy would have to be revisited deliberately.
+non-Anthropic tool reached over the network would still need a route out, and there are
+exactly two ways to get one — the enumerated Anthropic allowlist, or endpoint mode's single
+replacement pair. Adding a domain to the allowlist for convenience remains the one thing
+the closed-network policy does not permit.
 
 ## What each outcome does
 

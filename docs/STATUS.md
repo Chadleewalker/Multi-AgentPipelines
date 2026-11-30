@@ -1138,6 +1138,66 @@ suites (`scripts/test-entrypoint.sh`, `scripts/test-runner-*.sh`, or the whole s
 `imageId` equals `docker image inspect --format {{.Id}} <image>` for that run's image.
 That last one is the only end-to-end check of the production path.
 
+## Endpoint mode, part one: the rules are generated and mounted (`repo-b30`, 2026-11-30)
+
+**The first of the five tasks change-log row `model-endpoint` declares is built.** That
+row's (B1): a host-side generator for the proxy's rule text, and a network script that
+mounts it when, and only when, it is handed an endpoint. Nothing yet reads a
+`modelEndpoint` key — the config, preflight, the egress check, the pause probe and the run
+record are (A), (B2), (C1) and (C2), still unbuilt, and **no run config names
+`modelEndpoint` until all five have merged.** Until then endpoint mode is reachable only by
+handing the three variables to `scripts/pipeline-net.sh` by hand.
+
+`scripts/proxy-rules.js` exports `proxyRules({ scheme, host, port })` and returns the whole
+squid configuration as one LF string. Ten directives, fixed order; two of them vary.
+**The host matcher is `dst` for an IPv4 address written as numbers and `dstdomain`
+otherwise** — chosen from the shape of the string and never by asking a resolver, because
+a name lookup would make generating the rules depend on the network they restrict. **The
+allow line uses `!CONNECT` for `http`** (ordinary forwarded requests) **and `CONNECT` for
+`https`** (the encrypted tunnel), then `http_access deny all` closes everything else,
+including every destination the baked-in allowlist enumerates — replacement, not addition,
+is the whole point. `http_port` stays 3128 so the proxy name and port a task container is
+handed mean the same thing in both modes, and **`read_timeout 60 minutes` is fixed text,
+never derived from the config**: squid's default cuts a connection silent for 15 minutes,
+shorter than the 30 the CLI is given, so a slow local model would be cut off by the proxy
+and the failure would read as the model's.
+
+`scripts/pipeline-net.sh up` generates that text under the git-ignored `runs/` (it creates
+the folder — a fresh clone has none) and adds `-v <file>:/etc/squid/squid.conf:ro` to the
+one `docker run -d` that starts the proxy, with the image still the last argument. The
+shared proxy image is neither rebuilt differently nor ever given a user's address, and
+**with the three variables absent the script issues byte-for-byte the docker commands it
+always did and generates nothing.** One or two of the three — an empty value counting as
+absent — is a defect upstream: `up` names every missing variable and exits 2 **before any
+docker command**, because starting on the baked-in rules instead would send that run's
+endpoint credential down the route the config meant to replace. `down` is deliberately not
+part of the refusal: a start that failed has to stay cleanable, so a partial set still
+exits 0 and still removes both the proxy and the network.
+
+Two Windows-host details the acceptance tests structurally cannot see, and which cost two
+scripts before (see "MSYS path conversion" in `CLAUDE.md`): the mount source goes through
+`cygpath -m`, and `MSYS_NO_PATHCONV=1` sits **on the docker call alone**. Script-wide it
+would reach the `node` call too, and node cannot open the Git Bash path the script computes
+for itself — the generator would fail for a reason that looks nothing like the edit. That
+one is pinned structurally by the re-runnable suite instead of behaviourally.
+
+Frozen suite `tests/acceptance/repo-b30/` — `endpoint-rules.js` (the generator against two
+literal rule lists), `endpoint-mount.js` and `endpoint-partial.js` (the real script under a
+recording stand-in for `docker`, in a throwaway copy of `scripts/` and `docker/`),
+`guard-default-mode.js` (the two guards: the historical command list, and the baked-in
+rules keeping their three Anthropic names and three access lines). Because a frozen
+directory is an artifact of a finished task and is never re-run, the contract is also
+carried forward by **`scripts/test-proxy-rules.sh` / `tests/unit/proxy-rules.test.js`, the
+nineteenth Docker-free suite** (104 checks), on a different pair of fixture endpoints so
+one hard-coded answer cannot satisfy both files.
+
+**What a merge still owes, because no frozen test can carry it:** run
+`bash scripts/test-all.sh` on the reference host — the new suite is swept by glob, but only
+a real sweep proves the MSYS details and that no Docker suite regressed. And the two things
+the row records as unproven until the live trial stay unproven: **that a real squid refuses
+what this rule text says it refuses**, and that Claude Code runs cleanly with every
+Anthropic address blocked.
+
 ## What's next
 
 **The queue drained again on 2026-07-26**, after `repo-4l8` (the epic filter, planned and
@@ -1280,9 +1340,9 @@ design's central bet, and it is the first day it paid out repeatedly.
 
 ## Test suites
 
-All but eighteen drive real Docker and share one network, so they must never run concurrently
+All but nineteen drive real Docker and share one network, so they must never run concurrently
 (`test-runner-memory.sh`, `test-changelog.sh`, `test-sanitize.sh`,
-`test-agent-hooks.sh`, `test-network-names.sh`, `test-lock.sh`,
+`test-agent-hooks.sh`, `test-network-names.sh`, `test-proxy-rules.sh`, `test-lock.sh`,
 `test-sweep-hygiene.sh`, `test-concurrency.sh`, `test-pause-gate.sh`,
 `test-sweep-assertions.sh`, `test-trace.sh`, `test-verdict.sh`, `test-audit-runs.sh` and
 `test-scope-gate.sh`, `test-workspace-cleanup.sh`, `test-forge.sh`, and
@@ -1315,6 +1375,7 @@ editing the sweep. Flags: `--list`, `--only <substr>`, `--skip <substr>`, `--fai
 | `scripts/test-sanitize.sh` | publication hygiene — no machine paths, emails, credentials or denylisted names in the tracked tree |
 | `scripts/test-agent-hooks.sh` | container hygiene — no tracked file configures an agent hook |
 | `scripts/test-network-names.sh` | per-project network and proxy names — derivation, and that they reach the scripts |
+| `scripts/test-proxy-rules.sh` | endpoint mode's proxy rules (change-log row `model-endpoint`) — the exact directives for an `http` and an `https` endpoint, `dst` vs `dstdomain` against hosts that only look numeric, a refusal rather than a configuration for junk, the mount appearing on the one `docker run -d` with the image still last, default mode generating and mounting nothing, and a partial endpoint named and refused before any docker command |
 | `scripts/test-harness.sh` | portable captured progress, explicit runner/copier failures, owned proxy image selection and cleanup, and refusal of occupied verification resources; offline Docker function recorder |
 | `scripts/test-lock.sh` | the per-project run lock — refusal, path identity, takeover, release |
 | `scripts/test-sweep-hygiene.sh` | sweep hygiene — what the sweep reclaims after a suite, what it must never touch, and that reclaiming changes no verdict |
@@ -1330,7 +1391,7 @@ editing the sweep. Flags: `--list`, `--only <substr>`, `--skip <substr>`, `--fai
 | `scripts/test-workspace-cleanup.sh` | runner clone cleanup on setup failure, task completion, and error; explicit keep behavior; PR verifier task and fork-point worktree cleanup |
 | `scripts/test-uninstall-write-protection.sh` | retired host-hook removal preserves unrelated settings, backs up the exact before bytes, refuses ambiguous layouts and drift, and supports recovery |
 
-**`scripts/test-runner-memory.sh` is one of the eighteen suites that need no Docker**
+**`scripts/test-runner-memory.sh` is one of the nineteen suites that need no Docker**
 (repo-dhp): it
 drives both §3.6 memory channels plus the `shouldFileMemory` outcome gate through the
 `PIPELINE_BD_CMD` seam, so it runs anywhere — including inside a task container, where
