@@ -2,7 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Unit suite for the per-project task network and proxy sidecar — DESIGN.md §4.8, §4.12
-// (change-log row `repo-jur`). Re-runnable: the sweep picks it up through
+// (change-log row `repo-jur`) — and, since the same seam carries it, for the endpoint
+// handoff of §4.8's "Endpoint mode" (change-log row `model-endpoint`): `netEnv` is the one
+// place a run's network, proxy, port AND mode reach the two shell scripts, so one suite
+// covers the whole of what they are handed. Re-runnable: the sweep picks it up through
 // scripts/test-network-names.sh. Its coverage is the half of tests/acceptance/repo-jur/
 // that outlives that task — a frozen acceptance directory is an artifact of a finished run
 // and is never executed again, but this contract has to keep holding: the day the shared
@@ -163,6 +166,14 @@ function writeRecorder(name, record) {
     "  printf 'PIPELINE_NET=%s\\n' \"${PIPELINE_NET-}\"",
     "  printf 'PIPELINE_PROXY=%s\\n' \"${PIPELINE_PROXY-}\"",
     "  printf 'PIPELINE_PROXY_PORT=%s\\n' \"${PIPELINE_PROXY_PORT-}\"",
+    // `${VAR+x}` rather than `${VAR-}`: in default mode the endpoint variables must be
+    // ABSENT, and a recorder that cannot tell absent from empty cannot say so.
+    ...preflight.ENDPOINT_VARS.map((v) =>
+      `  if [ "\${${v}+x}" = x ]; then printf '${v}=set:[%s]\\n' "\${${v}}"; else printf '${v}=unset\\n'; fi`),
+    // Every PIPELINE_ENDPOINT_* name the script was handed, so "exactly the three" is a
+    // statement about the whole environment rather than about three names we thought to ask
+    // about — a fourth one invented later would otherwise travel unnoticed.
+    "  printf 'endpoint-names=%s\\n' \"$(env | sed -n 's/^\\(PIPELINE_ENDPOINT_[A-Za-z0-9_]*\\)=.*/\\1/p' | sort | tr '\\n' ' ')\"",
     `} >> '${record.split(path.sep).join('/')}'`,
     'exit 0',
     '',
@@ -231,5 +242,82 @@ check('egressCheck is aimed at the run\'s own proxy and port',
 let guard = null;
 try { preflight.networkDown(fakeRoot, {}); } catch (e) { guard = e.message; }
 check('a cfg carrying no names throws instead of defaulting', typeof guard === 'string' && /network\/proxy/.test(guard));
+
+// ---- endpoint mode: the same handoff, one key further (§4.8, "Endpoint mode";
+//      change-log row `model-endpoint`) ---------------------------------------------------
+// A run is in default mode or in endpoint mode, decided once by `modelEndpoint`, and both
+// scripts learn which from three variables. Pinned here rather than left to the frozen
+// acceptance directory, which is an artifact of a finished run and never executes again.
+const EP = preflight.ENDPOINT_VARS;
+const endpointCfg = (url) => ({ ...cfg, modelEndpoint: { url, model: 'unit-local-model' } });
+
+// The port is the half a reader gets wrong: what the proxy allows is a host-and-port PAIR,
+// so a URL naming no port cannot mean "any port" — it means the scheme's default, which is
+// the port the CLI will connect to.
+const vars = (url) => EP.map((k) => preflight.endpointVars({ modelEndpoint: { url } })[k]);
+check('an explicit port is handed down as written',
+  JSON.stringify(vars('http://192.168.50.10:8080')) === JSON.stringify(['http', '192.168.50.10', '8080']));
+check('an https URL naming no port defaults to 443',
+  JSON.stringify(vars('https://models.example.test')) === JSON.stringify(['https', 'models.example.test', '443']));
+check('an http URL naming no port defaults to 80',
+  JSON.stringify(vars('http://192.168.50.10')) === JSON.stringify(['http', '192.168.50.10', '80']));
+check('an explicit port beats the scheme default',
+  JSON.stringify(vars('https://models.example.test:8443')) === JSON.stringify(['https', 'models.example.test', '8443']));
+// The parser's reading, never the config's spelling: `10.4.19` IS 10.4.0.19 to every client
+// that will dial it, and the squid rule must name the address the request carries. The same
+// normalisation `config.js` accepted the URL by (change-log row `repo-1t1`).
+check('the host handed down is the URL parser\'s address, not the written one',
+  vars('http://10.4.19:8080')[1] === '10.4.0.19');
+check('no modelEndpoint means no endpoint at all', preflight.endpointVars(cfg) === null);
+
+// End to end through the real entry points, which is the only place the two halves meet.
+const epRecord = path.join(tmp, 'endpoint-record.txt');
+writeRecorder('pipeline-net.sh', epRecord);
+writeRecorder('egress-check.sh', epRecord);
+function handoff(which, useCfg) {
+  fs.writeFileSync(epRecord, '');
+  try {
+    if (which === 'egressCheck') preflight.egressCheck(fakeRoot, useCfg);
+    else if (which === 'networkDown') preflight.networkDown(fakeRoot, useCfg);
+    else preflight.networkUp(fakeRoot, useCfg, fakeLog(), 'RUNID/preflight');
+  } catch { /* reported by the checks below */ }
+  const text = read(epRecord) || '';
+  const state = {};
+  for (const line of text.split('\n')) {
+    const m = /^(PIPELINE_ENDPOINT_[A-Z_]+)=(unset|set:\[(.*)\])$/.exec(line.replace(/\r$/, ''));
+    if (m) state[m[1]] = m[2] === 'unset' ? undefined : m[3];
+  }
+  const named = /^endpoint-names=(.*)$/m.exec(text.replace(/\r/g, ''));
+  return { ran: text.includes('argv='), state, names: named ? named[1].trim().split(/\s+/).filter(Boolean) : [] };
+}
+
+const WANT = ['http', '192.168.50.10', '8080'];
+// The runner's own environment holds a DIFFERENT endpoint throughout, which is what makes
+// both halves mean something: the configured values have to win, and in default mode they
+// have to be erased rather than merely not written.
+const stale = ['https', 'models.example.test', '443'];
+EP.forEach((k, i) => { process.env[k] = stale[i]; });
+try {
+  for (const which of ['networkUp', 'networkDown', 'egressCheck']) {
+    const got = handoff(which, endpointCfg('http://192.168.50.10:8080'));
+    check(`harness: bash ran the recorder for ${which} in endpoint mode`, got.ran);
+    check(`${which} hands the scripts this run's endpoint, not the runner's own environment`,
+      EP.every((k, i) => got.state[k] === WANT[i]));
+    check(`${which} hands the scripts exactly the three endpoint variables`,
+      JSON.stringify(got.names) === JSON.stringify([...EP].sort()));
+
+    const none = handoff(which, cfg);
+    check(`${which} in default mode hands the scripts no endpoint variable at all`,
+      none.ran && none.names.length === 0);
+    // Absent, not empty. Both scripts read "" as "no endpoint", so an empty string would
+    // read correctly today and the check would be vacuous — it is pinned because a value
+    // inherited from the runner's environment is what must not survive, and "unset" is the
+    // only state that proves the deletion happened.
+    check(`${which} in default mode leaves them ABSENT rather than empty`,
+      none.ran && EP.every((k) => k in none.state && none.state[k] === undefined));
+  }
+} finally {
+  for (const k of EP) delete process.env[k];
+}
 
 process.exit(failed);

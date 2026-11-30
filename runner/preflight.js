@@ -17,6 +17,33 @@ const { runScript } = require('./host-shell');
 // Asked for by name rather than spelled out again, so the two files cannot drift.
 const SHARED = deriveNames('run.config.json');
 
+// ---- endpoint mode (§4.8, "Endpoint mode"; change-log row `model-endpoint`) -------------
+// A run is in default mode or in endpoint mode, decided once by the presence of one run
+// config key, and the two shell scripts learn which from these three variables and nothing
+// else: `pipeline-net.sh` generates the proxy's rule text for that one destination, and
+// `egress-check.sh` probes it instead of Anthropic.
+const ENDPOINT_VARS = ['PIPELINE_ENDPOINT_SCHEME', 'PIPELINE_ENDPOINT_HOST', 'PIPELINE_ENDPOINT_PORT'];
+const SCHEME_PORT = { 'http:': '80', 'https:': '443' };
+
+// The endpoint as the scripts want it — scheme, host and port taken from the one URL the
+// run config carries. A URL naming no port gets its scheme's default, because what the
+// proxy allows is a host-and-port PAIR: there is no "any port" to fall back on, and the
+// default is the port the CLI will actually connect to.
+function endpointVars(cfg) {
+  const url = cfg && cfg.modelEndpoint && cfg.modelEndpoint.url;
+  if (!url) return null;
+  const u = new URL(url);
+  // `u.hostname` is the parser's normalised form rather than the spelling the config wrote
+  // (`127.1` arrives as 127.0.0.1) — the same reading `config.js` accepted the address by,
+  // so the gate and the rules cannot disagree with the accept/refuse table. Brackets belong
+  // to the URL syntax, not to the address squid is given.
+  return {
+    PIPELINE_ENDPOINT_SCHEME: u.protocol.replace(/:$/, ''),
+    PIPELINE_ENDPOINT_HOST: u.hostname.toLowerCase().replace(/^\[|\]$/g, ''),
+    PIPELINE_ENDPOINT_PORT: u.port || SCHEME_PORT[u.protocol] || '',
+  };
+}
+
 const sh = (cmd, args, opts = {}) =>
   spawnSync(cmd, args, { encoding: 'utf8', ...opts });
 
@@ -34,16 +61,27 @@ function imageExists(image) {
 // environment, each falling back to the historical name when unset. Every call that
 // creates, probes or destroys plumbing goes through here, so a run can only ever act on
 // its own: no code path is left able to reach for a shared default.
+//
+// The endpoint handoff rides along here for the same reason: the mode is a property of the
+// run, so the three calls above must not be able to disagree about it either — the rules the
+// network script generates and the destination the gate probes are the same destination. The
+// three endpoint variables are DELETED before any of them is set, so a value the runner's
+// own environment happens to hold can never decide a run's mode — in default mode the
+// scripts see them ABSENT, not empty. Both scripts read "" as "no endpoint", so an empty
+// string would be read correctly today; a stale *value* would not, and it would aim this
+// run's rules and this run's gate at an address the config never named.
 function netEnv(cfg) {
   if (!cfg || !cfg.network || !cfg.proxyName || !cfg.proxyPort) {
     throw new Error('internal: run config carries no network/proxy names (loadConfig fills them)');
   }
-  return {
+  const env = {
     ...process.env,
     PIPELINE_NET: cfg.network,
     PIPELINE_PROXY: cfg.proxyName,
     PIPELINE_PROXY_PORT: String(cfg.proxyPort),
   };
+  for (const name of ENDPOINT_VARS) delete env[name];
+  return Object.assign(env, endpointVars(cfg) || {});
 }
 
 function networkUp(repoRoot, cfg, log, traceId) {
@@ -131,9 +169,24 @@ function preflight(cfg, repoRoot, log) {
   if (!net.ok) return abort(`network/sidecar failed to start: ${net.output.trim()}`);
   log.info(t, 'network + proxy sidecar up');
 
+  // The egress check is mode-aware and is the only endpoint check there is — no second
+  // probe, and it runs here, ahead of every Beads call (§4.8). The two failures are
+  // different facts and read as different sentences: in default mode the baked-in allowlist
+  // is not in force, in endpoint mode the run's one route out does not answer. An operator
+  // who cannot tell which gate refused cannot tell whether to look at the proxy rules, the
+  // network, or the model server on their own LAN.
   const eg = egressCheck(repoRoot, cfg);
-  if (!eg.ok) return abort(`egress check failed — allowlist not in force: ${eg.output.trim()}`);
-  log.info(t, 'egress check passed (allowlist in force)');
+  if (!eg.ok) {
+    if (cfg.modelEndpoint) {
+      return abort(`model endpoint check failed — this run's one route out is not in force`
+        + ` (endpoint ${cfg.modelEndpoint.url}, which must answer while every other destination`
+        + ` is blocked): ${eg.output.trim()}`);
+    }
+    return abort(`egress check failed — allowlist not in force: ${eg.output.trim()}`);
+  }
+  log.info(t, cfg.modelEndpoint
+    ? `egress check passed (the model endpoint ${cfg.modelEndpoint.url} answers, everything else blocked)`
+    : 'egress check passed (allowlist in force)');
 
   const stale = recoverStaleIssues(cfg, log, t);
   if (stale.error) log.error(t, `stale-issue recovery skipped: ${stale.error}`);
@@ -141,4 +194,7 @@ function preflight(cfg, repoRoot, log) {
   return { ok: true, recovered: stale.recovered || [] };
 }
 
-module.exports = { preflight, networkUp, networkDown, egressCheck, imageExists, dockerAvailable, recoverStaleIssues };
+module.exports = {
+  preflight, networkUp, networkDown, egressCheck, imageExists, dockerAvailable, recoverStaleIssues,
+  endpointVars, ENDPOINT_VARS,
+};
