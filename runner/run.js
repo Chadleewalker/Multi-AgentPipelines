@@ -14,7 +14,7 @@
 'use strict';
 const fs = require('fs');
 const path = require('path');
-const { loadConfig, loadToken } = require('./config');
+const { loadConfig, loadToken, loadEndpointKey } = require('./config');
 const { startRun } = require('./log');
 const { preflight, networkDown } = require('./preflight');
 const { release: releaseLock } = require('./lock');
@@ -479,12 +479,32 @@ async function main() {
   log.info(t, `run started (config: ${cfg.configPath})`);
   log.info(t, `target: ${cfg.targetRepoPath} -> ${cfg.targetRepoRemote}`);
 
-  const token = loadToken(REPO_ROOT);
-  if (!token) {
-    log.error(t, 'no CLAUDE_CODE_OAUTH_TOKEN (.env.pipeline or environment) — tasks cannot authenticate');
-    process.exit(2);
+  // ---- the run's one credential (§6, §4.8; change-log row `model-endpoint`) ----
+  // A run is in endpoint mode or in default mode, decided once, by the presence of
+  // `modelEndpoint`. The gate is the FIRST thing after the config loads and sits ahead of
+  // preflight — so ahead of the project lock and of every Beads call — because a run that
+  // cannot authenticate has nothing useful to do and should touch nothing on the way out.
+  // The two branches never fall back to each other: an endpoint-mode run with no key is
+  // refused by name even when a subscription token happens to be present, since accepting
+  // whichever credential is lying around is how a run ends up with two routes out.
+  // Whichever one is loaded travels on as `token` — one name, one value, one route.
+  let token;
+  if (cfg.modelEndpoint) {
+    token = loadEndpointKey(REPO_ROOT);
+    if (!token) {
+      log.error(t, 'no PIPELINE_ENDPOINT_KEY (.env.pipeline or environment) — tasks cannot authenticate to the configured model endpoint');
+      process.exit(2);
+    }
+    // The address, never the key: this line is written to run.log.
+    log.info(t, `endpoint-mode key loaded (endpoint ${cfg.modelEndpoint.url}, model ${cfg.modelEndpoint.model} as named in the run config)`);
+  } else {
+    token = loadToken(REPO_ROOT);
+    if (!token) {
+      log.error(t, 'no CLAUDE_CODE_OAUTH_TOKEN (.env.pipeline or environment) — tasks cannot authenticate');
+      process.exit(2);
+    }
+    log.info(t, 'subscription token loaded');
   }
-  log.info(t, 'subscription token loaded');
 
   const pre = preflight(cfg, REPO_ROOT, log);
   if (!pre.ok) {

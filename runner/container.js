@@ -81,13 +81,33 @@ function buildArgs(cfg, opts) {
   // commit; passing it in stops a task redirecting the fork with a mutable defaultBranch,
   // config edit, or an agent-created ref inside its own workspace (DESIGN.md §4.4).
   if (forkPoint) args.push('-e', `PIPELINE_FORK_POINT=${forkPoint}`);
-  // Token by name only: the value comes from the runner's environment, so it never
-  // appears in an argument list, a log line, or an image layer (§6).
-  if (token) args.push('-e', 'CLAUDE_CODE_OAUTH_TOKEN');
+  // ---- the run's ONE credential and ONE route out (§4.8, §6; change-log row
+  // `model-endpoint`). A run is in endpoint mode or in default mode, decided once by the
+  // presence of cfg.modelEndpoint, and the two are never combined: a container that could
+  // reach both a local endpoint and Anthropic has two routes out, and a credential for one
+  // could leak down the other. Either way the credential is passed BY NAME only — its
+  // value lives in the environment runTask spawns docker with, so it never appears in an
+  // argument list, a log line or an image layer. ----
+  const endpoint = cfg.modelEndpoint || null;
+  if (endpoint) {
+    args.push('-e', `ANTHROPIC_BASE_URL=${endpoint.url}`);
+    // Claude Code's own two idle bounds. A model on the user's network can be silent far
+    // longer than a hosted one, so the config may raise them (§4.12 defaults them).
+    args.push('-e', `CLAUDE_STREAM_IDLE_TIMEOUT_MS=${endpoint.streamIdleTimeoutMs}`);
+    args.push('-e', `CLAUDE_BYTE_STREAM_IDLE_TIMEOUT_MS=${endpoint.byteStreamIdleTimeoutMs}`);
+    // The CLI's optional background calls have nowhere to go: the only route out is the
+    // endpoint, so asking for them would produce nothing but blocked requests (§4.8).
+    args.push('-e', 'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1');
+    args.push('-e', 'ANTHROPIC_API_KEY');
+  } else if (token) args.push('-e', 'CLAUDE_CODE_OAUTH_TOKEN');
   if (cfg.agentCommand) args.push('-e', `PIPELINE_AGENT_CMD=${cfg.agentCommand}`);
   // The entrypoint appends --model to its default headless invocation; an explicit
-  // agentCommand (stubs, overrides) owns its own flags and ignores this.
-  if (cfg.model) args.push('-e', `PIPELINE_MODEL=${cfg.model}`);
+  // agentCommand (stubs, overrides) owns its own flags and ignores this. In endpoint mode
+  // the model is `modelEndpoint.model` and the top-level `model` key is NOT used (§4.12):
+  // an endpoint that accepts any requested name would otherwise leave a local-model run
+  // recorded under a Claude model id — non-empty, well-formed and false.
+  const model = endpoint ? endpoint.model : cfg.model;
+  if (model) args.push('-e', `PIPELINE_MODEL=${model}`);
   if (cfg.maxAttempts) args.push('-e', `PIPELINE_MAX_ATTEMPTS=${cfg.maxAttempts}`);
   args.push(cfg.image, 'bash', '/pipeline/entrypoint.sh');
   return args;
@@ -103,9 +123,20 @@ function runTask(cfg, opts, log, traceId) {
     const started = Date.now();
 
     log.info(traceId, `launching container ${opts.containerName} (budget ${Math.round(budgetMs / 60000)}m active)`);
-    const child = spawn('docker', args, {
-      env: { ...DOCKER_ENV, CLAUDE_CODE_OAUTH_TOKEN: opts.token || '' },
-    });
+    // The credential's VALUE crosses here and nowhere else — buildArgs named it only. The
+    // other mode's variable is DELETED rather than merely left unset, because this object
+    // starts as a copy of the runner's own environment and a host that holds both would
+    // otherwise hand the container a second credential and a second route out (§4.8, §6).
+    const env = { ...DOCKER_ENV };
+    if (cfg.modelEndpoint) {
+      delete env.CLAUDE_CODE_OAUTH_TOKEN;
+      env.ANTHROPIC_API_KEY = opts.token || '';
+    } else {
+      delete env.ANTHROPIC_API_KEY;
+      delete env.ANTHROPIC_BASE_URL;
+      env.CLAUDE_CODE_OAUTH_TOKEN = opts.token || '';
+    }
+    const child = spawn('docker', args, { env });
     child.stdout.pipe(logStream);
     child.stderr.pipe(logStream);
 

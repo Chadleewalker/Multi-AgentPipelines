@@ -875,11 +875,16 @@ source of truth.
     `scripts/test-all.sh` already takes — and a second run against the same repo is refused
     by name, naming both the project and the run that holds it, and exits non-zero. The
     lock is acquired **before every other gate**, first and not merely early: it is the
-    only purely local check, everything after it probes Docker or writes to Beads, and a
+    first check that could act on anything shared, everything after it probes Docker or
+    writes to Beads, and a
     refusal arriving after the stale-issue sweep has already reset another live run's
     in-progress issues has not refused anything useful. Being first is also what makes a
     refusal free of cleanup — no network, no sidecar, no container, no Beads write — and
-    what lets the whole thing be tested without Docker. Two rules make it safe to leave
+    what lets the whole thing be tested without Docker. **The one thing ahead of it is the
+    credential read** (6, and in endpoint mode a missing key): that reads one git-ignored
+    local file and exits, acts on nothing shared, and leaves nothing to clean up — so it is
+    not a gate in the sense this paragraph is about, and a run that cannot authenticate has
+    no business taking a project's lock on its way out. Two rules make it safe to leave
     unattended. **Identity is the repo, not the string:** the path is canonicalised
     (trailing separators folded, the Windows separator flip and case folded, symlinks
     resolved where they resolve), because configs write `targetRepoPath` with forward

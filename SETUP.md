@@ -179,6 +179,25 @@ echo 'CLAUDE_CODE_OAUTH_TOKEN=<paste the token from A7>' > .env.pipeline
 `.env.pipeline` is **git-ignored** — it never gets committed and it must stay that way. The
 token is handed to each container by name at launch and is never baked into an image.
 
+**If a run points at your own model endpoint instead of at Anthropic** (a run config
+carrying `modelEndpoint` — DESIGN.md §4.8, change-log row `model-endpoint`), that run's one
+credential is the endpoint's key, and it lives in the same file under its own name:
+
+```bash
+echo 'PIPELINE_ENDPOINT_KEY=<the key your endpoint expects>' >> .env.pipeline
+```
+
+A run reads one or the other, never both, decided by whether its config names an endpoint —
+so an endpoint-mode run is refused by name if `PIPELINE_ENDPOINT_KEY` is missing, even when
+a subscription token is sitting right beside it in the file. That refusal is deliberate: a
+container that can reach both a local endpoint and Anthropic has two routes out, and a
+credential for one could leak down the other. Keeping both lines in the file is fine and is
+the normal case if you run some projects each way; nothing has to be removed to switch.
+
+Note that **endpoint mode is not yet usable end to end** — the tasks under that change-log
+row are merging one at a time, and until the last of them lands a run config should name no
+`modelEndpoint`. Setting the key now does nothing to a default-mode run.
+
 ### B3. Install the git hooks
 
 ```bash

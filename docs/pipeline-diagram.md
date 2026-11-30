@@ -274,6 +274,19 @@ shared, and the rule text for that one pair is generated on the host at run star
 endpoint named, nothing is generated, nothing is mounted, and the baked-in allowlist above
 is what runs.
 
+**The "exactly one credential" in the sentence above is the one the mode names, and the
+launch is where the swap happens.** In default mode the runner passes
+`CLAUDE_CODE_OAUTH_TOKEN`; in endpoint mode it passes `ANTHROPIC_API_KEY`, whose value it
+read from `.env.pipeline` as `PIPELINE_ENDPOINT_KEY`, alongside `ANTHROPIC_BASE_URL`, the
+two idle timeouts and `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`. Either way **only the
+NAME is an argument to `docker run`** — the value lives in the environment the call is
+spawned with, and the other mode's variables are deleted from it rather than left unset, so
+the arrow into `T` carries one credential and `PX` has one allowed arrow out. A missing key
+refuses the run before the project lock and before any task-list call, so a run that cannot
+authenticate draws none of this diagram at all. `T` itself is unchanged in either mode: the
+entrypoint reads the standard Claude Code variables and never learns which mode produced
+them (change-log row `model-endpoint`).
+
 A specialist that needs a different model or a different tool changes nothing structural:
 the coding agent is already swappable through `agentCommand` → `PIPELINE_AGENT_CMD`, and
 the contract is only "a shell command that reads a prompt on stdin and edits files." A

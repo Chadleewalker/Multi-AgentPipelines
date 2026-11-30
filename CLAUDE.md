@@ -97,13 +97,14 @@ bash scripts/e2e.sh            # add --keep to leave branches and PRs up for ins
 bash scripts/test-verifier.sh
 bash scripts/test-runner-container.sh
 
-# the nineteen suites that need no Docker — seconds, safe to run anywhere, even in a container
+# the twenty suites that need no Docker — seconds, safe to run anywhere, even in a container
 bash scripts/test-runner-memory.sh
 bash scripts/test-changelog.sh     # DESIGN.md §12 row identity (CHANGELOG_FILE re-aims it)
 bash scripts/test-sanitize.sh      # publication hygiene (SANITIZE_FIXTURE_DIR re-aims it)
 bash scripts/test-agent-hooks.sh   # no tracked agent hooks (AGENT_HOOKS_FIXTURE_DIR re-aims it)
 bash scripts/test-network-names.sh # per-project network + proxy names (§4.8) reach the scripts
 bash scripts/test-proxy-rules.sh   # endpoint mode's proxy rules (§4.8) — the text, the mount, the refusal (change-log row `model-endpoint`)
+bash scripts/test-model-endpoint.sh # endpoint mode's config key and container launch (§4.8, §6) — which addresses a config may name, which credential crosses and under what name, and that default mode is byte-identical (change-log row `model-endpoint`)
 bash scripts/test-harness.sh       # captured progress, explicit runner failures, owned proxy image selection
 bash scripts/test-lock.sh          # the per-project run lock (§4.12) — refuse, take over, release
 bash scripts/test-sweep-hygiene.sh # what the sweep reclaims after a suite, and what it must not touch
@@ -297,6 +298,17 @@ the pipeline working on the pipeline's own code. The rules:
   `MSYS_NO_PATHCONV=1` sits on the docker call and never script-wide, since script-wide it
   reaches the `node` call too and the generator then cannot open its own path on the Windows
   host — and
+  `sh scripts/test-model-endpoint.sh` (`tests/unit/model-endpoint.test.js`), which loads real
+  run configs from a throwaway directory, calls `buildArgs`/`runTask` with `spawn` replaced by
+  a recorder, and drives the real `main()` of `runner/run.js` as a child from a throwaway copy
+  of `runner/`: run it if you touch `runner/config.js`, `runner/container.js` or
+  `runner/run.js`'s credential gate, because every way of getting endpoint mode wrong is
+  invisible from inside a working run — a loosened address table still loads every valid
+  config, an extra `-e` in default mode costs nothing until a Docker suite is next run on a
+  host nobody is watching, and a credential that starts travelling in an argument list instead
+  of in the launch environment still authenticates perfectly. It classifies the address the
+  URL parser produces rather than the string a config wrote, which is what the fixtures
+  `http://127.1` and `http://010.1.2.3` (the public address 8.1.2.3) exist to pin — and
   `sh scripts/test-lock.sh` (`tests/unit/lock.test.js`), which locks temp directories under
   a temp pipeline root: run it if you touch `runner/lock.js`, `runner/preflight.js`'s gate
   order or `runner/run.js`'s exit path, because a lock that stops being the *first* gate,
