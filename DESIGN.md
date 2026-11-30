@@ -639,6 +639,14 @@ source of truth.
    silently missing from `run.json` after an unattended overnight run is a hole in the
    record. Work is preserved and the operator decides, since a pipeline that cannot get
    a usage window has nothing useful left to try.
+   **In endpoint mode (item 8) the probe is a plain reachability request from the host to
+   the endpoint** — no `claude` call, no subscription token, no endpoint key. Any response
+   from the endpoint means "resume"; so does no response at all, with a note, because an
+   inconclusive probe must never park a run forever. The cost is stated rather than
+   hidden: an endpoint that is down during a pause reads as "resume", and the relaunched
+   tasks then fail and spend attempts — bounded by the attempt cap, and chosen over an
+   indefinite park. The run-level park, its single shared wait and its cycle cap are
+   unchanged (change-log row `model-endpoint`).
 8. **Closed network.** Container egress is allowlisted to **the Anthropic-operated
    endpoints headless Claude Code requires to function** (API plus auth/token refresh),
    enumerated explicitly in the proxy configuration — and nothing else: no git hosts, no
@@ -655,11 +663,59 @@ source of truth.
    other's (4.12 says where the names come from). Production defaults to the shared proxy
    image tag. Isolated verification selects an owned tag through `PIPELINE_PROXY_IMAGE`,
    so a worktree build cannot replace the production tag. Proxy build inputs have LF
-   checkout bytes on every host. The allowlist policy above may not vary.
+   checkout bytes on every host. The allowlist policy above may not vary — **except by the
+   one alternative stated next, which replaces it for a whole run and never widens it.**
+
+   **Endpoint mode: one user-named model endpoint instead of Anthropic** (change-log row
+   `model-endpoint`; declared here, built by the tasks that row names). A run config may
+   carry `modelEndpoint` (4.12). When it does, the run's containers get **exactly one
+   route out — that endpoint — and none of the Anthropic addresses**; when it does not,
+   everything above holds unchanged and nothing below applies. The two routes are never
+   combined in one run: a run is in *default mode* or in *endpoint mode*, decided once, by
+   the presence of that one key.
+   - **A destination is a host-and-port pair.** For an `http` endpoint the proxy allows
+     ordinary forwarded requests to exactly that pair; for an `https` endpoint it allows a
+     TLS tunnel to exactly that pair (still passed through, never intercepted). Nothing
+     else is allowed — not the same host on another port, and no Anthropic name.
+   - **The rules are generated on the host at run start and mounted into the proxy
+     container.** The shared proxy image is not rebuilt differently and never contains a
+     user's address; in default mode nothing is generated and nothing is mounted, so the
+     baked-in allowlist is what runs. The generated file lives under the git-ignored
+     `runs/`. The network script receives the endpoint as `PIPELINE_ENDPOINT_SCHEME`,
+     `PIPELINE_ENDPOINT_HOST` and `PIPELINE_ENDPOINT_PORT`, and behaves exactly as before
+     when they are absent. One or two of the three is a defect upstream, and starting the
+     network refuses it by name before any docker command, so it can never fall back
+     silently to the Anthropic rules; taking the network down is never refused.
+   - **Which addresses a config may name.** `https` to any host that is not the same
+     machine. Unencrypted `http` only to a private-range IPv4 address written as numbers
+     (10.x.x.x, 172.16–31.x.x, 192.168.x.x): the credential then crosses the local network
+     in clear text, which is accepted for a private range and nowhere else, and `http` to
+     a *hostname* is refused because classifying a name would make loading a config depend
+     on a network lookup. `localhost` and 127.x.x.x are refused in both schemes — inside a
+     container they mean the container itself. A URL carrying a user name or password is
+     refused.
+   - **The container is launched with `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`**, since
+     the CLI's optional background calls have nowhere to go. That Claude Code runs cleanly
+     with every Anthropic address blocked is proven by a live trial, not by a test.
+   - **The generated rules carry `read_timeout 60 minutes`.** The proxy's default drops a
+     connection that is silent for 15 minutes, which is shorter than the 30 minutes of
+     silence the CLI is given by default (4.12), so a slow local model would be cut off by
+     the proxy and the failure would read as the model's. The value is fixed, not derived
+     from the config: a configured timeout above an hour is still cut at an hour.
+
    A **pre-run egress check** (throwaway container: allowed endpoint
    reachable, at least two non-allowlisted hosts unreachable, bounded under 60 seconds)
    runs before every run, **against that run's own network and proxy** — a gate that
-   passes against different plumbing proves nothing — and **aborts the run** on failure. Dependencies are baked into
+   passes against different plumbing proves nothing — and **aborts the run** on failure.
+   **The check is mode-aware and is the only endpoint check — there is no second probe.**
+   It proves the *mode's own* allowed destination reachable and everything else blocked:
+   in endpoint mode, that the endpoint answers, that `api.anthropic.com` is blocked, that
+   two other hosts are blocked, and that there is no direct route — all before any Beads
+   call. "Answers" means an HTTP response that came from the endpoint and not from the
+   proxy itself: squid marks its own error pages with an `X-Squid-Error` header, which is
+   what tells a dead endpoint behind a live proxy apart from a live one. The credential is
+   not sent — an endpoint's own "refused without a key" reply proves it is up. Each probe
+   is bounded at 10 seconds. Dependencies are baked into
    the image at planning time (see 3.4). Knowledge gaps are mitigated in the repo
    (vendored docs, `CLAUDE.md` conventions, API details attached to the issue at planning
    time). Tasks needing live internet research belong in the interactive queue, not the
@@ -770,6 +826,31 @@ source of truth.
     pid, the clock or a random suffix, because setup, every task container and teardown
     must all compute the same name, in one process or in several, across a pause and
     resume.
+
+    **`modelEndpoint` (optional) switches the run to endpoint mode** (item 8; change-log
+    row `model-endpoint`). It is an object:
+    `{ "url": "...", "model": "...", "streamIdleTimeoutMs": n, "byteStreamIdleTimeoutMs": n }`.
+    `url` and `model` are required; the two timeouts are optional positive whole numbers
+    of milliseconds, default 1800000 (30 minutes), handed to Claude Code under its own two
+    variable names because a local model can be silent far longer than a hosted one. The
+    port defaults by scheme when the URL names none. Each refusal at load names the field
+    (item 8 lists what a URL may be). **Key absent means today's behaviour, exactly** —
+    nothing is generated, mounted, passed or recorded differently. In endpoint mode the
+    container is pointed at the URL (`ANTHROPIC_BASE_URL`) and requests the model named in
+    `modelEndpoint.model`, and the top-level `model` key is not used.
+    **Every run record says which mode produced it, and names the model honestly.** An
+    endpoint that accepts any requested model name would otherwise leave a local-model run
+    recorded under whatever id the container reported. So in endpoint mode the model on
+    the manifest row, in the report and in the PR body is the one written in
+    `modelEndpoint.model`, labelled as *named in the run config* — never as verified by the
+    server. The PR body carries one fixed sentence saying the work came through an
+    alternate endpoint. **The endpoint's host never appears in a PR body:** text the
+    container wrote is embedded there, so the host replaces every occurrence of it — full
+    URL, host:port or bare host — with `[endpoint]` before publishing. Host-side messages
+    and the git-ignored `runs/` may name the address; tracked files never carry a user's
+    real one, and tests and examples use one fixed fixture address from the private range.
+    **No run config names `modelEndpoint` until every task under that row has merged** —
+    between the first and the last merge the feature is half-built by design.
 
     **Host authoring hooks are not a V1 admission requirement.** The frozen acceptance
     tests, sealed task container, verifier, and host file-scope gate remain the controls
@@ -1033,6 +1114,13 @@ argue here, not a fallback to reach for.
 - **Auth:** `CLAUDE_CODE_OAUTH_TOKEN` is passed to containers as an environment variable
   at `docker run` — never baked into an image layer. Headless `claude -p` honors it;
   interactive `claude` does not (known issue) — the pipeline is headless-only anyway.
+  **In endpoint mode (4.8) the one credential is the endpoint's key instead.** It lives in
+  the same git-ignored `.env.pipeline` as `PIPELINE_ENDPOINT_KEY`; the runner places its
+  value in the launch environment under the name Claude Code reads (`ANTHROPIC_API_KEY`)
+  and passes it to the container by name only, exactly as the token is passed. The
+  subscription token is then neither required nor passed — still exactly one credential —
+  and a missing key refuses the run by name before any Beads call. The key's value appears
+  in no launch argument and no log line (change-log row `model-endpoint`).
 - **Runner implementation: Node.js.** Decision, for cross-platform reasons: `node` is
   the same command on Windows and Linux (no `python` vs `python3` split), handles JSON
   natively for Beads/Claude output, and can enforce wall-clock timeouts with timers +
@@ -1127,7 +1215,9 @@ Machine specifics stay in an untracked local note, never in the repo.
   Orchestrator intelligence (re-planning, cross-task learning) waits until the dumb loop
   has proven itself.
 - Autonomous planning or autonomous spec changes during a run — ever.
-- Opening the container network beyond the enumerated Anthropic endpoints.
+- Opening the container network beyond its one route: the enumerated Anthropic endpoints,
+  or — replacing them for the whole run, never alongside them — the single model endpoint
+  the run config names (4.8).
 - Cost accounting. There is no spend ceiling by design (see 4.6–4.7); real cost tracking
   is a possible V2+ addition if the pipeline ever moves to metered API billing.
 - Any host environment other than the reference workstation, until V3.
@@ -1282,3 +1372,4 @@ version (`Status: READY v1.0`). The *document* still has a version; its *rows* n
 | 2026-10-27 | pr-body-file | GitHub PR body uses an exact UTF-8 host-owned temporary file outside the untrusted clone, cleaned after publication; preserve URL/forge/launch diagnostics. GitLab behavior remains unchanged. | Large argv bodies exceed Windows command limits; writing through a container-controlled .run symlink would introduce a host write hazard. |
 | 2026-10-27 | freeze-gate-buffer | Freeze and runtime acceptance/build/regression captures explicitly allow64MiB; keep actual exit statuses, frozen/build gates and bounded output tails. | A noisy correct suite must not become indeterminate or fail solely at Node's default1MiB capture ceiling. |
 | 2026-11-03 | repo-xwx | **The final re-verification after the docs phase is skipped when that phase provably changed nothing** (§4.3, §4.11, §4.12) — amending `repo-cl9`, which added the re-verify unconditionally. `pipeline/entrypoint.sh` records `HEAD` and `HEAD^{tree}` straight after the commit that follows the passing verification, and skips the second `verify.js` call only when, after the docs phase, `HEAD` is unchanged, `HEAD^{tree}` is unchanged and `git status --porcelain` prints nothing; anything else re-verifies exactly as before, documentation-only edits included. The decision reads **git and nothing else** (never the docs agent's output, exit code or summary) and **fails closed** — a git call that errors or answers with nothing re-verifies. On a skip it prints `final re-verification skipped` into `container.log` and `runner/run.js` echoes one `log.info` line with the same text into the run log. The status file gains two keys, both written through `pipeline/status.js` and declared in `schemas/status.schema.json`: `finalVerification` (`skipped-unchanged` / `ran`, written on every path that reached the docs phase) and `verifiedCommit` (the passing commit on a skip; `HEAD` after a re-verification that passed on a clean tree; absent otherwise). Both keys are cleared *before* the decision, so a value the docs agent planted in the agent-writable `status.json` cannot survive a path that records none. `schemas/run.schema.json` gains two task-row fields and `runner/run.js` fills them as **evidence only**: `verifiedCommit`, carried only when the outcome is `done`/`partial`, the value is 40-hex, and it equals `git rev-parse HEAD` of the workspace; and `imageId` (`runner/container.js`'s `inspectImageId`, seam `PIPELINE_DOCKER_CMD`), read before **each** launch with the row carrying the id read before the last, recorded only when the trimmed output is exactly `sha256:<64 hex>`. `pipeline/verify.js` is untouched (hard rule 2). Frozen suite `tests/acceptance/repo-xwx/` (`entrypoint-skip.js` driving the real entrypoint and verifier under `bash` with a stub agent, `runner-facts.js` driving the real `runOneTask`, `verifier-unchanged.js` as the guard). **Accepted residual risk** (user, 2026-11-03, with no extra check): a file git *ignores*, if the docs phase creates or edits it, is not seen by the skip rule. | On five consecutive real tasks (2026-11-03) the docs phase changed no file, and the stretch from the first pass to the end of the run still cost 8, 8, 8, 12 and 17 minutes — almost all of it the second verification re-certifying a tree that had just been certified. A task whose `Allowed implementation files` list names no documentation file is told to make no edits in that phase, so "changed nothing" is the ordinary case, not the exception. The rule is deliberately the narrowest one that is still true: it skips only when there is nothing new to verify, which is why it compares trees rather than asking the agent, and why every uncertain answer re-verifies — an error that read as "unchanged" would be a gate silently switched off by its own plumbing, the failure shape this repo keeps paying for. The two recorded facts are the other half of the same saving, pushed one layer out: a target cannot decide to trust work this pipeline proved unless the record says which commit was proved and which image proved it, and both were previously nowhere. They are evidence and never a gate, so nothing downstream can fail because a `docker image inspect` did not answer. |
+| 2026-11-25 | model-endpoint | **A run may send its containers to one user-named model endpoint instead of to Anthropic** — opt-in, per run, and replacing the Anthropic route rather than adding to it (§4.7, §4.8, §4.12, §6, §8; hard rule 6 reworded in `CLAUDE.md` to "exactly one credential and exactly one route out … never both in the same run"). A run config may carry `modelEndpoint` — `{ url, model, streamIdleTimeoutMs, byteStreamIdleTimeoutMs }`, the two timeouts defaulting to 1800000 ms; with the key absent every path behaves exactly as before. **Declared here, built after, one task at a time in this order:** (B1) a host-side generator for the proxy rule text and a network script that mounts it when handed `PIPELINE_ENDPOINT_SCHEME` / `_HOST` / `_PORT` — a destination is a host-and-port pair, forwarded requests for `http`, a tunnel for `https`, the shared proxy image untouched; (A) the config key, its accept/refuse table and the container launch — `ANTHROPIC_BASE_URL`, the two timeouts, `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`, the endpoint key from `.env.pipeline` as `PIPELINE_ENDPOINT_KEY` passed by name as `ANTHROPIC_API_KEY`, and no subscription token; (B2) preflight hands the endpoint down and the pre-run egress check becomes mode-aware — the endpoint answers (an answer from the endpoint, not a squid error page), `api.anthropic.com` and two other hosts are blocked, no direct route, all before any Beads call; (C1) the rate-limit probe becomes a plain reachability request to the endpoint; (C2) the manifest, report and PR body state the mode and the model *as named in the run config*, and the endpoint host is replaced with `[endpoint]` in any PR body. `http` is accepted only to a private-range IPv4 literal; same-machine addresses and URLs carrying credentials are refused. No run config names `modelEndpoint` until all five have merged. A live trial against a real endpoint follows the last merge | The pipeline could only run on a Claude subscription, and a user with a model server on their own network had no way to point a run at it short of widening the allowlist — which hard rule 6 forbids for good reason. The rule was never really "Anthropic only"; it was "one credential, one enumerated route, nothing added for convenience", and that survives intact when the one route is *replaced* for a whole run rather than joined by a second. Replacement, not addition, is the load-bearing choice: a container that can reach both a local endpoint and Anthropic has two routes out, and a credential for one could leak down the other. Rules are generated and mounted rather than baked so the shared proxy image never contains a user's address and default-mode runs are byte-for-byte what they were. The run record names the model from the config because an endpoint that accepts any requested name would otherwise record a local-model run under a Claude model id — non-empty, well-formed and false, the failure this repo keeps paying for. Two things stay unproven until the live trial and are recorded as such: that the real proxy enforces the generated rule text, and that Claude Code runs cleanly with every Anthropic address blocked. One cost is accepted, not solved: during a rate-limit pause a dead endpoint reads as "resume", bounded by the attempt cap |

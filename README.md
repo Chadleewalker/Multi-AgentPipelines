@@ -91,7 +91,8 @@ on the shared base image, and `bd init` — [`PLANNING.md`](PLANNING.md) walks t
 - Specs and tests are frozen before a run; nothing during a run can change what "done"
   means.
 - A specialist agent may advise, never gate.
-- The container gets one credential and no route out beyond the Anthropic endpoints.
+- The container gets one credential and one route out: the Anthropic endpoints, or the
+  single model endpoint the run config names — never both.
 
 `CLAUDE.md` states these as hard rules with the reasoning behind each.
 

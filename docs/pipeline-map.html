@@ -1695,7 +1695,9 @@ flowchart LR
     <p>
       The container is disposable and nearly powerless: no git credentials, no package
       registries, no route to the internet except three named Anthropic hosts through a
-      proxy. Work flows one way — your PC hands in a fresh copy of the code, and the
+      proxy. (A run config may instead name one model endpoint of your own; that run then
+      reaches only that endpoint and none of the Anthropic hosts — never both. The
+      diagrams on this page draw the default.) Work flows one way — your PC hands in a fresh copy of the code, and the
       container's commits land in a folder shared with your PC, so killing it never loses
       anything. A solid arrow is an allowed path, an <b>✕</b> arrowhead is a refusal, and a
       dotted arrow is read-only.

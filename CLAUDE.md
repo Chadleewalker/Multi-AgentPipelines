@@ -47,9 +47,11 @@ pipeline unable to be trusted unattended.
 5. **A specialist agent is never a gate.** Domain critics run at planning time; run-time
    advisors attach notes as evidence only. An LLM judge that can fail a task voids the
    three-attempt cap and produces unactionable overnight failures. (DESIGN.md §3.5.)
-6. **The container gets exactly one credential and no route out** beyond the enumerated
-   Anthropic endpoints. Don't add egress to make something convenient — bake
-   dependencies into the image at planning time instead.
+6. **The container gets exactly one credential and exactly one route out:** the enumerated
+   Anthropic endpoints, **or** the single model endpoint the user named in the run config —
+   never both in the same run. Don't add egress to make something convenient — bake
+   dependencies into the image at planning time instead. (DESIGN.md §4.8; change-log row
+   `model-endpoint`.)
 7. **No LLM in the runner, the verifier, or the report generator.** Control flow,
    timeouts, and outcomes are deterministic. Agents do fuzzy work only.
 
@@ -254,7 +256,8 @@ This repo is onboarded as a target of its own pipeline (dogfooding — see the D
 change log). If you are reading this from `/workspace` inside a task container, you are
 the pipeline working on the pipeline's own code. The rules:
 
-- This is a locked-down Docker container: the network reaches Anthropic endpoints only.
+- This is a locked-down Docker container: the network reaches the run's one model route
+  only — the Anthropic endpoints, unless the run config names an alternate endpoint.
   No package installs, no web lookups — everything you need is in this repo, the issue
   file, or the memory file.
 - Your task is `/workspace/.run/issue.md`; project memory is `/workspace/.run/memory.md`
