@@ -1513,6 +1513,16 @@ under change-log row `model-endpoint`, and the first thing it should confirm is 
 no fixture here can reach: that a real endpoint's own model id and the configured name
 genuinely differ, which is the whole premise of recording the configured one.
 
+**The live trial ran and passed on 2026-12-01.** One small task on the private fixture
+target, in endpoint mode against a locally hosted model on the operator's network: `done`
+on attempt 1 in 80 s of active time. It settled the real proxy accepting and enforcing the
+generated rules at the egress check, the key hand-off, Claude Code running with Anthropic
+blocked over an `http` endpoint, and the mode, model label and address scrub in a real
+review request. It did not settle the idle timeouts, an `https` endpoint, a task of real
+size, or the premise above — the bridge used echoes the name it is sent. A bug is filed for
+the scrub's case-sensitive host-name match. Full record:
+`docs/planning-draft-2026-11-25-model-endpoint.md`, "Live trial, 2026-12-01".
+
 ## What's next
 
 **The queue drained again on 2026-07-26**, after `repo-4l8` (the epic filter, planned and
