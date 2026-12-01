@@ -1365,10 +1365,77 @@ suites that drive `scripts/egress-check.sh` for real (`scripts/test-egress-check
 `scripts/test-egress.sh`) cannot run in a task container, and the default-mode half of this
 task is exactly what they cover. Still unproven until the live trial, as change-log row
 `model-endpoint` already records: that the real squid enforces the generated rule text. An
-endpoint-mode run is now wired end to end for *launching*, but (C1) — the rate-limit probe,
-still Claude-only in `runner/pause.js` — and (C2) — the manifest, report and PR body, which
-still say nothing about the mode — remain, and no run config may name an endpoint until all
-five have merged.
+endpoint-mode run is now wired end to end for *launching*. (C1) — the rate-limit probe —
+followed immediately after and is the next section; (C2) — the manifest, report and PR
+body, which still say nothing about the mode — remains, and no run config may name an
+endpoint until all five have merged.
+
+## Endpoint mode, part four: the rate-limit probe contacts the model endpoint (`repo-2zg`, 2026-11-30)
+
+**The fourth of the five tasks change-log row `model-endpoint` declares is built** — that
+row's (C1). With `repo-llf` in, an endpoint-mode run launched and passed its pre-run gate,
+and then the first usage-limit pause asked **Anthropic** whether the window had reopened:
+`runner/pause.js` was the last Claude-only path in the launch chain. It now has two probes
+and picks between them the way every other endpoint-mode behaviour is picked — once, from
+the presence of `cfg.modelEndpoint`, with the key absent leaving the old path untouched.
+
+**The endpoint probe is one plain HTTP request from the host to `modelEndpoint.url`**, and
+each of its four properties is a way to get this wrong. *One request*: no retry and no
+second request of another kind, because the loop around it is bounded in wait cycles, not
+in requests. *Bounded at 10 seconds, twice over*: the socket's inactivity timeout catches
+an endpoint that accepts the connection and never answers, and a wall-clock timer catches
+the cases that never get a socket at all (a name lookup or a connect that never returns) —
+the park is run-level now, so a probe that hangs holds every task, not one. *Direct*:
+Node's core `http`/`https` clients read no proxy variable and `agent: false` keeps the
+request off any globally-installed agent, which matters because the host's own environment
+may well name a proxy for something else, and because `repo-llf` had just finished making
+the *container's* route out go through this run's proxy. *Credential-free*: nothing is
+sent, and the note on a no-answer probe is assembled from the host-and-port pair plus a
+failure code, so it cannot carry a credential even from a URL that held one.
+
+**Any answer is "open", and so is no answer.** The endpoint's own `429` is deliberately not
+classified the way `probeHost` classifies the CLI's output — a local model server's wording
+is not the subscription window's, and reading it as "still limited" would park a run on a
+message this pipeline does not own. The accepted cost is the one change-log row
+`model-endpoint` already recorded: a down endpoint reads as "resume", the relaunched tasks
+spend attempts, and the attempt cap bounds it. The alternative is an unattended run parked
+forever on an inconclusive probe.
+
+**`waitForWindow` now awaits its probe**, which is the one-line change that lets the two
+probes have different shapes: default mode's is synchronous (a `spawnSync` of the CLI),
+endpoint mode's is asynchronous, and awaiting a plain object yields that object — so every
+existing injected `probeFn`, all of which return objects, is unaffected. `probeHost` itself
+is untouched: one argument in, the same command, arguments, timeout, credential and three
+answer classes out. The `PIPELINE_PROBE_CMD` seam stays with it and endpoint mode never
+consults it, because there is no CLI call there for it to replace. The run-level park, its
+single shared wait, its one cycle counter and `admit()` before `claim()` are all unchanged.
+
+Frozen suite `tests/acceptance/repo-2zg/` — `endpoint-probe.js` (criteria 1 and 2, 49
+checks) and `guard-default-probe.js` (criterion 3, 28 checks). **The fixture's recording
+server is a separate process**, which is what makes it indifferent to whether the probe is
+synchronous or asynchronous: a server in the test's own process could never answer a
+synchronous probe, because the event loop waiting for the answer is the one that would have
+to produce it. It wraps every `child_process` entry point before requiring `runner/pause.js`
+and stubs any call to `claude`, so a fork-point implementation is *recorded* rather than
+billed. Three one-line mutations were run against it before shipping and every one turns
+checks red: ignoring `modelEndpoint` and probing the CLI anyway (25 checks), raising the
+bound from 10 seconds to 30 (the hang check, which is the only one that can see it), and
+adding an `authorization` header built from `PIPELINE_ENDPOINT_KEY` (3 checks). `scripts/`
+`test-pause-gate.sh` (which carries `tests/unit/reset-time.test.js` with it),
+`test-network-names.sh`, `test-model-endpoint.sh`, `test-proxy-rules.sh`,
+`test-concurrency.sh`, `test-harness.sh`, `test-lock.sh`, `test-sanitize.sh` and
+`test-changelog.sh` are all green.
+
+**What a merge still owes:** `bash scripts/test-all.sh` on the reference host. The probe's
+default-mode half is covered by `scripts/test-runner-pause.sh` and
+`scripts/test-runner-queue.sh`, both of which drive real containers and cannot run in a
+task container — and both of which this change sits directly underneath, since the `await`
+is on the line they exercise. Still unproven until the live trial, unchanged: that a real
+model endpoint answers an unauthenticated probe at all. It does not have to *accept* the
+request — a refusal is an answer, and an answer is the whole question — but an endpoint that
+silently drops it reads as "no response", which is the inconclusive branch and resumes
+anyway, so the probe degrades toward the behaviour the design already chose rather than
+toward a park.
 
 ## What's next
 

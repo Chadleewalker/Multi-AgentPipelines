@@ -647,6 +647,21 @@ source of truth.
    tasks then fail and spend attempts — bounded by the attempt cap, and chosen over an
    indefinite park. The run-level park, its single shared wait and its cycle cap are
    unchanged (change-log row `model-endpoint`).
+   Built, and four properties come with it. **Exactly one request** — any method, any
+   path, to the address as the config wrote it; no retry and no second request of another
+   kind, since one wait cycle must cost one probe. **Bounded at 10 seconds**, enforced both
+   by the socket's inactivity timeout and by a wall-clock timer, because the socket's own
+   bound does not start until there is a socket and a probe that hangs now parks the whole
+   run rather than one task. **Direct from the host**, ignoring proxy environment
+   variables: the *container's* one route out goes through this run's proxy, and the host's
+   probe must not be re-aimed by an inherited `HTTP_PROXY` belonging to something else.
+   And **credential-free in both directions** — none is sent, and the note on a
+   no-response probe is built from the host-and-port pair plus a failure code and nothing
+   else, so it cannot carry one even if the configured URL did. An endpoint's own `429` is
+   deliberately *not* read the way the CLI's output is read: a local model server's wording
+   is not the subscription window's, and classifying it would park a run on a message this
+   pipeline does not own. The `PIPELINE_PROBE_CMD` seam belongs to the default-mode probe
+   alone, which endpoint mode never calls and therefore never consults it.
 8. **Closed network.** Container egress is allowlisted to **the Anthropic-operated
    endpoints headless Claude Code requires to function** (API plus auth/token refresh),
    enumerated explicitly in the proxy configuration — and nothing else: no git hosts, no

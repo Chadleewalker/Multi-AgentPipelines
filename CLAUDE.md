@@ -340,7 +340,13 @@ the pipeline working on the pipeline's own code. The rules:
   on the failure branch that carries no count, or an `admit()` consulted after `claim()`,
   which would claim an issue the fired cap refuses to launch and strand it `in_progress`.
   Nothing in it turns on wall clock: it drains the event loop with `setImmediate` and judges
-  ordering from an events array, because a park is a thing that SLEEPS — and
+  ordering from an events array, because a park is a thing that SLEEPS. It covers the
+  DEFAULT-mode probe only: `pause.js` now picks its probe from `cfg.modelEndpoint` (§4.7,
+  change-log row `model-endpoint`), and the endpoint probe — one direct, credential-free,
+  10-second-bounded HTTP request from the host — is covered by the frozen
+  `tests/acceptance/repo-2zg/`, which nothing re-runs. So if you touch the probe, run that
+  directory too: `node tests/acceptance/repo-2zg/endpoint-probe.js` starts a recording
+  server on 127.0.0.1 and needs no Docker and no model call — and
   `sh scripts/test-sweep-assertions.sh` (`tests/unit/sweep-assertions.test.js`), which counts
   lines in planted logs and drives a copy of `scripts/test-all.sh` over stub suites: run it if
   you touch `scripts/test-all.sh` or `scripts/sweep-assertions.js`, because the sweep's

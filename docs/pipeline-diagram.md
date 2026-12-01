@@ -284,6 +284,16 @@ task-list call, and a failure aborts the run naming which mode's route was missi
 run that would have drawn the arrow wrongly draws nothing at all (change-log row
 `model-endpoint`).
 
+**One other request reaches the endpoint, and it is not on this diagram at all: the
+rate-limit probe.** In endpoint mode the host's "has the window reopened?" probe is a plain
+HTTP request from the *host* to the endpoint — not from a container, not through `PX`, and
+deliberately ignoring proxy environment variables, exactly as default mode's `claude -p`
+probe runs on the host rather than inside the network (DESIGN.md §4.7). It carries no
+credential of either kind, it is one request bounded at 10 seconds, and it is **not a
+gate**: any answer means resume, and so does no answer, with a note. Nothing about the
+boxes above changes for it, which is the point — a probe that had to be drawn here would be
+a second route out (change-log row `model-endpoint`).
+
 **The "exactly one credential" in the sentence above is the one the mode names, and the
 launch is where the swap happens.** In default mode the runner passes
 `CLAUDE_CODE_OAUTH_TOKEN`; in endpoint mode it passes `ANTHROPIC_API_KEY`, whose value it
