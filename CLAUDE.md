@@ -14,6 +14,17 @@ for debugging or a file-scope block, record its path and reason; remove it after
 
 ## Read these first, in this order
 
+### Target project integration agreements
+
+When planning work for a target project, read its agent instructions, design, and linked
+integration handoffs before defining tasks. Identify which application owns each record,
+the supported contract version, and dependencies on changes in another project. Preserve
+separate approval boundaries and immutable history. Coordinate through versioned contracts
+and common synthetic examples; chat messages do not replace recorded decisions or change
+frozen tasks. Keep private project names, paths, domain decisions, and handoffs in the
+target project, not this public harness or its Beads records. Use each target's own Beads
+database after onboarding; do not initialize one or publish work just to store a reminder.
+
 | File | What it is |
 |---|---|
 | `DESIGN.md` | **Authoritative.** Every architectural decision and why, the outcome contract, the change log. When reality disagrees with it, amend it — never silently ignore it. |
