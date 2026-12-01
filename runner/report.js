@@ -88,7 +88,19 @@ function renderReport(manifest) {
     if (t.pauses) facts.push(`Rate-limit pauses: ${t.pauses}`);
     if (t.activeSeconds !== undefined) facts.push(`Active time: ${t.activeSeconds}s`);
     if (t.diffLines !== undefined) facts.push(`Diff: ${t.diffLines} lines`);
-    if (t.model) facts.push(`Model: ${t.model}`);
+    // §4.8, §4.12 (change-log row `model-endpoint`): which model route produced the work,
+    // per ROW — one run's manifest can hold rows from one mode only, but a reader joining
+    // several runs reads one section at a time. The model name is labelled where it is not
+    // the name a vendor confirmed: in endpoint mode it is what the run config asked for,
+    // and the server was never asked to agree. The endpoint's ADDRESS is not reported here
+    // and not anywhere else a reader could mistake for publishable text — the report stays
+    // under the git-ignored `runs/` (§5).
+    if (t.mode === 'endpoint') facts.push('Mode: alternate model endpoint');
+    if (t.model) {
+      facts.push(t.mode === 'endpoint'
+        ? `Model: ${t.model} (named in the run config, not verified by the server)`
+        : `Model: ${t.model}`);
+    }
     for (const f of facts) L.push(`- ${f}`);
     L.push('');
 

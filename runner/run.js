@@ -56,6 +56,29 @@ function verifiedCommitFor(dir, outcomeStatus, status) {
   return String(r.stdout || '').trim() === claimed ? claimed : null;
 }
 
+// Which model route produced the work, for the manifest row (§4.8, §4.12; change-log row
+// `model-endpoint`). Two facts, resolved together because they are one decision:
+//
+//   default mode  — no `mode` field at all, and the model is the name the CONTAINER
+//                   reported, exactly as before. A row written by this branch is
+//                   byte-identical to the pre-endpoint-mode row.
+//   endpoint mode — `mode: 'endpoint'`, and the model is `modelEndpoint.model` as the run
+//                   config wrote it, WHATEVER the container reported. The container's name
+//                   comes from the far side of an endpoint nobody has verified, so it is a
+//                   claim about someone else's server, not a fact about this run; the
+//                   config is the only party that said which model was asked for.
+//
+// Evidence only: neither field changes an outcome, a push or whether a PR opens. Every row
+// of a task that LAUNCHED carries them — a container that reported no model at all, and a
+// task that ended stuck or failed, included.
+function modelFacts(cfg, status) {
+  if (!cfg || !cfg.modelEndpoint) {
+    return (status && status.model) ? { model: status.model } : {};
+  }
+  const named = cfg.modelEndpoint.model;
+  return { mode: 'endpoint', ...(named ? { model: named } : {}) };
+}
+
 const REPO_ROOT = path.join(__dirname, '..');
 
 function parseArgs(argv) {
@@ -411,7 +434,7 @@ async function runOneTask(cfg, issue, log, token, gate) {
     activeSeconds: Math.round(activeMs / 1000),
     diffLines: diffLines(ws.dir, ws.forkPoint),
     ...(artifacts.status && artifacts.status.changeSummary ? { changeSummary: artifacts.status.changeSummary } : {}),
-    ...(artifacts.status && artifacts.status.model ? { model: artifacts.status.model } : {}),
+    ...modelFacts(cfg, artifacts.status),
     // §4.3/§4.12 (repo-xwx): the two facts a finished task's record carries for a target's
     // own host-side check. Both are evidence only — omitted rather than guessed.
     ...(verifiedCommit ? { verifiedCommit } : {}),

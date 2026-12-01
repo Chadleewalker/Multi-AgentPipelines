@@ -161,6 +161,87 @@ const protectedResult = withEnv(seam, () => openPr(ws,
   { branch: 'task/app-symlink', title: 't', body: big, log: logger(), traceId: 't' }));
 check('workspace .run symlink cannot redirect a host body write', protectedResult.ok && fs.readFileSync(victim, 'utf8') === 'keep');
 
+// ==== endpoint mode: the body states the mode, and the address never leaves ==============
+// §4.8, §4.12 (change-log row `model-endpoint`). Two separable things, both re-runnable
+// because they are the half of tests/acceptance/repo-yf0/ that nothing re-runs:
+//
+//   * buildPrBody's endpoint block — the fixed sentence plus the model labelled as named in
+//     the run config — and the fact that omitting the key leaves the text it always had.
+//   * the scrubber's ORDER. Replacing the bare host before the longer forms leaves
+//     `http://[endpoint]:8080/v1` behind, which is the address still perfectly legible. A
+//     fixture asserting only "the body no longer contains the bare host" passes either way;
+//     the NEAR MISSES below are what separate the two implementations.
+const { buildPrBody, scrubEndpoint, endpointForms, ENDPOINT_SENTENCE, CONFIG_NAMED } = require(path.join(ROOT, 'runner', 'publish.js'));
+const EP = { url: 'http://192.168.50.10:8080/v1', model: 'fixture-local-model' };
+const bodyArgs = {
+  issueMarkdown: '# app-ep: thing\n\nspec', status: { changeSummary: 'changed' },
+  verify: { acceptance: 'pass', regressions: 'absent' }, outcome: { status: 'done' },
+  branch: 'task/app-ep', runId: 'run-ep',
+};
+const plain = buildPrBody(bodyArgs);
+const withEp = buildPrBody({ ...bodyArgs, endpoint: EP });
+check('endpoint: a call with no endpoint key is byte-identical to the current body',
+  plain === buildPrBody({ ...bodyArgs, endpoint: undefined }) && !plain.includes(ENDPOINT_SENTENCE));
+check('endpoint: the body carries the fixed alternate-endpoint sentence', withEp.includes(ENDPOINT_SENTENCE));
+check('endpoint: the body labels the model as named in the run config',
+  withEp.split('\n').some((l) => l.includes(EP.model) && l.includes(CONFIG_NAMED)));
+// Stronger than "the sentence is present": the block is exactly two lines plus the blank
+// separator, inserted, and nothing else in the body moved.
+const epLines = withEp.split('\n');
+const epAt = epLines.findIndex((l) => l.includes(ENDPOINT_SENTENCE));
+check('endpoint: removing the two-line block and its separator gives back exactly the default body',
+  epAt > 0 && [...epLines.slice(0, epAt - 1), ...epLines.slice(epAt + 2)].join('\n') === plain);
+check('endpoint: buildPrBody never writes the address itself', !withEp.includes('192.168.50.10'));
+// The model name is the one thing the host writes that a scrub could eat.
+check('endpoint: the labelled model survives the scrub of its own body',
+  scrubEndpoint(withEp, EP).split('\n').some((l) => l.includes(EP.model) && l.includes(CONFIG_NAMED)));
+
+// The near misses. Each expected value is a whole sentence, so a replacement that leaves
+// scheme, port or path standing fails on the text around it rather than on a substring.
+const cases = [
+  [EP, 'GET http://192.168.50.10:8080/v1 now', 'GET [endpoint] now', 'full URL, scheme and path included'],
+  [EP, 'dial 192.168.50.10:8080 now', 'dial [endpoint] now', 'host:port, the port not left behind'],
+  [EP, 'ping 192.168.50.10 now', 'ping [endpoint] now', 'bare host'],
+  [EP, 'a http://192.168.50.10:8080/v1 b 192.168.50.10:8080 c 192.168.50.10 d',
+    'a [endpoint] b [endpoint] c [endpoint] d', 'all three forms in one string, longest first'],
+  [{ url: 'https://models.example.test:8443', model: 'm' }, 'at https://models.example.test:8443/v1/chat end',
+    'at [endpoint]/v1/chat end', 'an https URL named by hostname, path not part of the config URL'],
+  [{ url: 'https://models.example.test:8443', model: 'm' }, 'host models.example.test:8443 and models.example.test end',
+    'host [endpoint] and [endpoint] end', 'hostname with and without its port'],
+];
+for (const [endpoint, input, want, label] of cases) {
+  const got = scrubEndpoint(input, endpoint);
+  check(`scrub: ${label} (got ${JSON.stringify(got)})`, got === want);
+}
+check('scrub: a dot in an address is a literal dot, not a regex wildcard',
+  scrubEndpoint('192x168x50x10 stays', EP) === '192x168x50x10 stays');
+check('scrub: no endpoint leaves the text untouched, address-shaped or not',
+  scrubEndpoint('ping 192.168.50.10 now', undefined) === 'ping 192.168.50.10 now'
+  && scrubEndpoint('ping 192.168.50.10 now', {}) === 'ping 192.168.50.10 now');
+check('scrub: an unparseable endpoint URL scrubs nothing rather than throwing',
+  scrubEndpoint('ping 192.168.50.10 now', { url: 'not a url', model: 'm' }) === 'ping 192.168.50.10 now');
+check('scrub: the forms are ordered longest first',
+  endpointForms(EP).every((f, i, a) => i === 0 || a[i - 1].length >= f.length));
+// openPr is where the scrub must happen: one point, so the file and the value agree.
+fs.rmSync(received, { force: true });
+const epBody = buildPrBody({ ...bodyArgs, endpoint: EP, status: { changeSummary: 'dial 192.168.50.10:8080 now' } });
+const rEp = withEnv(seam, () => openPr(ws, { branch: 'task/app-ep', title: 't', body: epBody, baseBranch: 'main', endpoint: EP, log: logger(), traceId: 't' }));
+let gotEp = null;
+try { gotEp = JSON.parse(fs.readFileSync(received, 'utf8')); } catch { gotEp = null; }
+check('endpoint: openPr opened the request', Boolean(rEp) && rEp.ok === true);
+check('endpoint: openPr scrubbed the body FILE and the body BY VALUE identically',
+  Boolean(gotEp) && gotEp.file === gotEp.envBody && gotEp.file === scrubEndpoint(epBody, EP));
+check('endpoint: neither copy carries the address', Boolean(gotEp)
+  && !gotEp.file.includes('192.168.50.10') && !gotEp.envBody.includes('192.168.50.10')
+  && gotEp.file.includes('dial [endpoint] now'));
+// The control: the same body with no endpoint handed to openPr is published untouched.
+fs.rmSync(received, { force: true });
+withEnv(seam, () => openPr(ws, { branch: 'task/app-ep2', title: 't', body: epBody, baseBranch: 'main', log: logger(), traceId: 't' }));
+let gotCtl = null;
+try { gotCtl = JSON.parse(fs.readFileSync(received, 'utf8')); } catch { gotCtl = null; }
+check('endpoint: openPr with no endpoint passes the body through byte-identical',
+  Boolean(gotCtl) && gotCtl.file === epBody && gotCtl.envBody === epBody);
+
 try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* best effort */ }
 console.log(`${count - failed}/${count} checks passed`);
 process.exit(failed ? 1 : 0);

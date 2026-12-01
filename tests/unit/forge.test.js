@@ -181,6 +181,63 @@ try {
   }
   check('config and publish agree on the forge list',
     same(Object.keys(publishMod.FORGES).sort(), ['github', 'gitlab']));
+
+  // ---- endpoint mode: the address never reaches either forge (§4.8, change-log row
+  // `model-endpoint`) ----------------------------------------------------------------------
+  // The scrub lives in openPr so that one call site covers the body FILE, the body passed
+  // BY VALUE, and both CLIs. Pinned here through publish() rather than through the pure
+  // scrubber alone, because the way this goes quietly wrong is a caller that forgot to
+  // thread cfg.modelEndpoint through — which no pure-function test can see.
+  const EP = { url: 'http://192.168.50.10:8080/v1', model: 'fixture-local-model' };
+  const bodyLog = path.join(TMP, 'bodies.json');
+  process.env.PIPELINE_GH_CMD = stub('record-body.js',
+    "const f = require('fs');"
+    + `f.appendFileSync(${JSON.stringify(bodyLog)}, JSON.stringify({ cli: process.env.PR_CLI,`
+    + " value: process.env.PR_BODY, file: process.env.PR_BODY_FILE ? f.readFileSync(process.env.PR_BODY_FILE, 'utf8') : null }) + '\\n');"
+    + "process.stdout.write('https://review.example.test/x/2\\n');");
+  // The address in all three forms, in text the CONTAINER wrote, with distinct words on
+  // either side of each: "the address is gone" must not be satisfiable by dropping text.
+  const planted = 'bridge at http://192.168.50.10:8080/v1 answered; dial 192.168.50.10:8080 worked; ping 192.168.50.10 fine.';
+  const scrubbed = 'bridge at [endpoint] answered; dial [endpoint] worked; ping [endpoint] fine.';
+  const epCtx = (branch) => ({
+    ...ctx(branch),
+    issueMarkdown: `# x-1: thing\n\nThe spec names 192.168.50.10 too.`,
+    status: { changeSummary: planted, specConcerns: [planted] },
+    verify: { acceptance: 'pass', regressions: 'absent', acceptanceOutput: planted },
+  });
+  for (const [forge, cli] of [['github', 'gh'], ['gitlab', 'glab']]) {
+    const branch = `task/x-1-ep-${cli}`;
+    git(work, 'switch', '-q', '-c', branch);
+    const res = publishMod.publish({ forge, modelEndpoint: EP }, epCtx(branch), quietLog, 't');
+    const rec = fs.readFileSync(bodyLog, 'utf8').trim().split(/\r?\n/).map(JSON.parse).pop();
+    check(`publish: endpoint mode still opens the review request on ${cli}`,
+      res.prUrl === 'https://review.example.test/x/2' && rec.cli === cli);
+    for (const [where, body] of [['by value', rec.value], ['body file', rec.file]]) {
+      // GitLab is handed no body file today; absent is fine, wrong content is not.
+      if (body === null || body === undefined) {
+        check(`publish/${cli}: no ${where} copy was handed to the CLI (nothing to scrub)`, forge === 'gitlab' && where === 'body file');
+        continue;
+      }
+      check(`publish/${cli}: the ${where} body carries the fixed alternate-endpoint sentence`,
+        body.includes(publishMod.ENDPOINT_SENTENCE));
+      check(`publish/${cli}: the ${where} body names the model as run-config-named`,
+        body.split('\n').some((l) => l.includes(EP.model) && l.includes(publishMod.CONFIG_NAMED)));
+      check(`publish/${cli}: the ${where} body contains no form of the address`, !body.includes('192.168.50.10'));
+      check(`publish/${cli}: the ${where} body kept the words around every replacement (change summary)`,
+        body.includes(scrubbed));
+      check(`publish/${cli}: the ${where} body scrubbed the issue text too, not only container text`,
+        body.includes('The spec names [endpoint] too.'));
+    }
+  }
+  // The control: the SAME planted text with no endpoint configured is published untouched.
+  git(work, 'switch', '-q', '-c', 'task/x-1-ep-control');
+  publishMod.publish({ forge: 'github' }, epCtx('task/x-1-ep-control'), quietLog, 't');
+  const ctl = fs.readFileSync(bodyLog, 'utf8').trim().split(/\r?\n/).map(JSON.parse).pop();
+  check('publish: default mode leaves address-shaped container text alone',
+    ctl.value.includes(planted) && !ctl.value.includes('[endpoint]'));
+  check('publish: default mode adds no alternate-endpoint sentence',
+    !ctl.value.includes(publishMod.ENDPOINT_SENTENCE));
+  restoreEnv();
 } finally {
   restoreEnv();
   fs.rmSync(TMP, { recursive: true, force: true });

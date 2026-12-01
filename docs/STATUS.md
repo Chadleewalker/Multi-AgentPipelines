@@ -1437,6 +1437,82 @@ silently drops it reads as "no response", which is the inconclusive branch and r
 anyway, so the probe degrades toward the behaviour the design already chose rather than
 toward a park.
 
+## Endpoint mode, part five: the run record and the PR body say so, honestly (`repo-yf0`, 2026-12-01)
+
+**The last of the five tasks change-log row `model-endpoint` declares is built** — that
+row's (C2). With `repo-b30`, `repo-1t1`, `repo-llf` and `repo-2zg` in, an endpoint-mode run
+launched, passed its gate, parked against the right server and published work that looked
+exactly like a Claude run: the manifest row named `claude-opus-5` because that is what the
+container reported, and the PR body carried the endpoint's address wherever the agent had
+mentioned it.
+
+**The model name was the plausible-and-wrong failure, arriving from the other direction.**
+Every other instance of it in this repo (defects 2, 5, 8) was scaffolding recording nothing
+or recording a cheap helper model; this one is a *third party* answering the question. An
+endpoint that accepts any requested model name reports whatever name was asked for, so the
+container's own answer is a claim about someone else's server rather than a fact about this
+run. The run config is the only party that said which model was wanted, so in endpoint mode
+`modelEndpoint.model` wins outright — not as a fallback when the container reported nothing,
+but *whatever* it reported — and it is labelled `(named in the run config, not verified by
+the server)` everywhere it appears. `runner/run.js`'s `modelFacts(cfg, status)` resolves
+both halves at once, because `mode` and `model` are one decision; `schemas/run.schema.json`
+gains `mode` as an optional row field (`enum: ["endpoint"]`), so a manifest written before
+endpoint mode existed still validates. Every row of a task that **launched** carries both,
+a container that reported no model and a task that ended stuck included; a row built before
+any launch carries neither, because neither is yet a fact about anything that ran.
+
+**The address scrub covers the whole PR body, and the order is the whole thing.** Most of a
+body is text the *container* wrote — the change summary, the acceptance output, a spec
+concern — plus the issue spec embedded under `## Spec`, and any of them can name the
+endpoint, so scrubbing only the host-written lines would protect the one part that was never
+at risk. Replacement is longest form first: the URL as the config wrote it, then
+`u.origin`, then `host:port`, then the bare host. Doing the bare host first leaves
+`http://[endpoint]:8080/v1` — the address still perfectly legible behind a placeholder that
+says it was removed, which is the shape this repo keeps paying for. `u.origin` rather than
+`u.href` for a related reason: `href` normalises an empty path to a trailing slash, so a
+configured `https://host:8443` would eat the leading slash of a longer path in the text and
+leave `[endpoint]v1/chat` — the address gone, the words around it damaged.
+
+**The scrub lives in `openPr`, at the one point the body becomes an argument to a forge
+command.** One call site covers both forges, the body file and the body passed by value, so
+the file and the value cannot disagree — which is a thing that can only be got wrong once
+rather than once per forge. The manifest and the report are deliberately *not* scrubbed:
+they stay on the host under the git-ignored `runs/`, and a reviewer reading a report needs
+the address. `buildPrBody` gained one optional `endpoint` key and nothing above the new
+block reads it, so a call with the current argument object returns the current text byte for
+byte.
+
+Frozen suite `tests/acceptance/repo-yf0/` — `endpoint-mode.js` (criteria 1 and 3, 92 checks,
+driving the real `runOneTask` through its existing seams against a throwaway bare remote)
+and `guard-default-mode.js` (criteria 2 and 4, 22 checks, pinning the default-mode row,
+report and body against literals). Seven one-line mutations were run before shipping and
+every one turns checks red while leaving the guard green: shortest-form-first ordering (18),
+no `mode` on the row (5), endpoint mode preferring the container's name (5), no scrub in
+`openPr` (36), no sentence block (12), an unlabelled report model (2), no `Mode:` line (2),
+and the schema dropping `mode` (3).
+
+**The re-runnable half was extracted**, because a frozen directory gates a task once and
+never runs again and this is the third endpoint-mode task in a row whose coverage would
+otherwise have gone dark. `tests/unit/pr-body.test.js` now carries the `buildPrBody`
+endpoint block and the scrubber's **near-miss fixtures** — whole scrubbed sentences for the
+URL, `host:port`, the bare host, all three in one string, and an https endpoint named by
+hostname with a longer path in the text. Those near misses are what separate longest-first
+from bare-host-first; a fixture asserting only "the body no longer contains the bare host"
+passes either way. `tests/unit/forge.test.js` drives the scrub through `publish()` for both
+forges, with a default-mode control publishing the same planted text untouched — a caller
+that forgot to thread `cfg.modelEndpoint` through is invisible to any pure-function test.
+The ordering mutation reddens 7 checks in the first and 4 in the second, so both now hold
+the property going forward. `scripts/test-pr-body.sh`, `test-forge.sh`, `test-sanitize.sh`,
+`test-network-names.sh` and `test-changelog.sh` are green.
+
+**What a merge still owes:** `bash scripts/test-all.sh` on the reference host — in
+particular `scripts/test-report.sh`, which drives the report generator against a synthetic
+manifest and cannot run in a task container (its ajv step needs the npm registry, which the
+egress allowlist blocks). The live trial against a real endpoint is now the only thing left
+under change-log row `model-endpoint`, and the first thing it should confirm is the one fact
+no fixture here can reach: that a real endpoint's own model id and the configured name
+genuinely differ, which is the whole premise of recording the configured one.
+
 ## What's next
 
 **The queue drained again on 2026-07-26**, after `repo-4l8` (the epic filter, planned and
