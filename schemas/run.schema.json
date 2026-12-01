@@ -49,7 +49,15 @@
             "minimum": 0
           },
           "changeSummary": { "type": "string" },
-          "model": { "description": "Model the agent phases ran on (4.3).", "type": "string" },
+          "mode": {
+            "description": "Which model route produced the work (4.8, 4.12, change-log row `model-endpoint`). Present as 'endpoint' only for a task that launched in endpoint mode; a default-mode row carries no such field, so a manifest written before endpoint mode existed still validates. Evidence only: the mode never changes an outcome, a push or whether a review request opens.",
+            "type": "string",
+            "enum": ["endpoint"]
+          },
+          "model": {
+            "description": "Model the agent phases ran on (4.3). In endpoint mode this is `modelEndpoint.model` as written in the run config, whatever name the container reported: the server is not asked and its answer is not trusted (4.8).",
+            "type": "string"
+          },
           "verifiedCommit": {
             "description": "The commit the task's final passing verification ran on (4.3, 4.12, repo-xwx), copied from the status file only when the task succeeded (done/partial) and the claimed sha is the branch head that was pushed and reviewed. Evidence only: it never changes an outcome, a push or a PR. Absent otherwise.",
             "type": "string",

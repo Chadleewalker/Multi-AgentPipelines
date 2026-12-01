@@ -1053,7 +1053,16 @@ source of truth.
     the *last* one, so a rate-limit relaunch records the image it actually used. Neither
     can change an outcome, a push or a PR: a failed or malformed read is logged and leaves
     the field off the row, and a claimed commit that is not the branch head is dropped
-    rather than recorded. The report
+    rather than recorded. A third evidence-only field says **which model route produced
+    the work**: `mode`, present as `endpoint` on every row of a task that launched in
+    endpoint mode and absent entirely otherwise, so a manifest written before endpoint
+    mode existed still validates (4.8, 4.12; change-log row `model-endpoint`). It travels
+    with the honest model name — in endpoint mode the row's `model` is
+    `modelEndpoint.model` as the run config wrote it, whatever the container reported —
+    and the report renders the pair as `Mode: alternate model endpoint` and
+    `Model: <name> (named in the run config, not verified by the server)`. A row built
+    before any container launched carries neither, because neither is yet a fact about
+    anything that ran. The report
     generator reads the manifest (plus Beads + git) as a frozen input; Beads alone
     cannot reconstruct report statuses, since stuck/tampered/failed all map to blocked.
     Per-run logs, trace IDs, collected status files, the manifest, and the run report

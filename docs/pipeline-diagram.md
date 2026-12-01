@@ -344,6 +344,22 @@ in review, so the loop can never re-pick it. **No advisor verdict appears in thi
 that is the point. Advisory notes ride along in the PR body and the run report as
 evidence for you, and change none of these outcomes.
 
+**Endpoint mode adds no row to this table either, and changes no cell of it** (§4.8, §4.12;
+change-log row `model-endpoint`). What it changes is what the run leaves behind, on exactly
+the paths the table already describes. Every row of a task that launched carries
+`mode: "endpoint"` and the model named in the run config rather than the one the container
+reported, so the report reads `Mode: alternate model endpoint` and
+`Model: <name> (named in the run config, not verified by the server)`; a run that refused a
+task before launching it records neither, because neither is yet a fact. The two rows that
+open a PR open the same PR, with one fixed sentence added — *This work came through an
+alternate model endpoint.* — and with **every occurrence of the endpoint's address replaced
+by `[endpoint]` across the whole body**: full URL first, then host:port, then the bare host,
+since replacing the bare host first would leave the scheme, port and path standing around
+the placeholder. The whole body, because most of a PR body is text the container wrote — the
+change summary, the acceptance output, a spec concern — plus the issue spec itself, and any
+of them can name the endpoint. The manifest and the report are *not* scrubbed: they stay on
+the host under the git-ignored `runs/`.
+
 
 ### Host success evidence (2026-10-27)
 

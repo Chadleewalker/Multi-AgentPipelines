@@ -26,10 +26,22 @@ function pushBranch(dir, branch, log, traceId) {
   return { ok: true };
 }
 
+// Endpoint mode's two facts in a review request (§4.8, §4.12; change-log row
+// `model-endpoint`). The sentence is fixed so a reviewer sweeping PRs can grep for it, and
+// the model carries the same label the run report gives it: the name came from the run
+// config, and nothing asked the server to confirm it.
+const ENDPOINT_SENTENCE = 'This work came through an alternate model endpoint.';
+const CONFIG_NAMED = '(named in the run config, not verified by the server)';
+
 // The PR body is assembled by the HOST from structured artifacts only — the issue spec,
 // the docs-phase change summary, and the verifier evidence. No free-form agent prose is
 // parsed (§4.5, §4.11).
-function buildPrBody({ issueMarkdown, status, verify, outcome, branch, runId }) {
+//
+// `endpoint` is the run's `modelEndpoint` (§4.8) or absent. Absent — which is every call a
+// default-mode run makes, and every call made before endpoint mode existed — produces
+// exactly the text it always did: the block below is the only addition, and nothing above
+// it reads the key.
+function buildPrBody({ issueMarkdown, status, verify, outcome, branch, runId, endpoint }) {
   const lines = [];
   lines.push('## Spec');
   lines.push('');
@@ -97,9 +109,59 @@ function buildPrBody({ issueMarkdown, status, verify, outcome, branch, runId }) 
     lines.push('');
     lines.push(`_Verified on attempt ${attempts.length} of 3._`);
   }
+  // §4.8: how the work was produced, beside the rest of the run's provenance. The address
+  // is deliberately NOT here — it is stripped from the whole body on the way out (see
+  // `scrubEndpoint`), so naming it in the one line the host writes itself would be the
+  // only way it could survive.
+  if (endpoint) {
+    lines.push('');
+    lines.push(`> ${ENDPOINT_SENTENCE}`);
+    if (endpoint.model) lines.push(`> Model: ${endpoint.model} ${CONFIG_NAMED}`);
+  }
   lines.push('');
   lines.push(`_Pipeline run \`${runId}\` · branch \`${branch}\` · generated, do not edit._`);
   return lines.join('\n');
+}
+
+// ---- the endpoint's address never reaches a forge (§4.8, §4.12) --------------------
+// A review request leaves the machine. An alternate model endpoint is a private address on
+// the operator's own network, and most of a PR body is text the CONTAINER wrote — the
+// change summary, the acceptance output, a spec concern — plus the issue spec itself. Any
+// of them can name the endpoint, so the replacement covers the WHOLE body rather than the
+// host-written parts of it. The manifest and the run report are not scrubbed (they stay on
+// the host, under the git-ignored `runs/`), and neither is `run.log`.
+const PLACEHOLDER = '[endpoint]';
+
+// Every spelling of the endpoint worth replacing, LONGEST FIRST. Order is the whole point:
+// replacing the bare host first leaves the scheme, port and path standing behind the
+// placeholder (`http://[endpoint]:8080/v1`), which is the address still legible.
+//
+// Four forms, not three. Alongside the URL as the config wrote it, `u.origin` — scheme,
+// host and port, no path — catches container text that named the same endpoint with a
+// different path (`.../v1/chat` when the config said `.../v1`). It is deliberately
+// `u.origin` rather than `u.href`: href normalises an empty path to a trailing slash, so
+// `https://host:8443` as the configured URL would eat the leading slash of a longer path
+// in the text and leave `[endpoint]v1/chat` — the address gone, but the words around it
+// damaged, which is the half of this the spec is explicit about.
+function endpointForms(endpoint) {
+  if (!endpoint || typeof endpoint.url !== 'string' || !endpoint.url) return [];
+  let u;
+  try { u = new URL(endpoint.url); } catch { return []; }
+  const forms = new Set([endpoint.url, u.origin, u.host, u.hostname]);
+  // An IPv6 host is bracketed inside a URL and bare in `hostname`; scrub both spellings.
+  if (u.hostname.includes(':')) forms.add(`[${u.hostname}]`);
+  forms.delete('');
+  return [...forms].sort((a, b) => b.length - a.length || a.localeCompare(b));
+}
+
+// Plain split/join rather than a built regex: the forms are addresses, not patterns, and a
+// `.` in an address must match a literal dot and nothing else.
+function scrubEndpoint(text, endpoint) {
+  const forms = endpointForms(endpoint);
+  if (!forms.length) return text;
+  let out = String(text);
+  for (const form of forms) out = out.split(form).join(PLACEHOLDER);
+  return out;
 }
 
 // The forge CLI that opens the review request (§6, change-log row `gitlab-forge`): `gh`
@@ -145,19 +207,24 @@ function extractPrUrl(stdout) {
 // Keep the body outside the container-controlled clone: an agent can replace .run
 // with a symlink. A private host-created directory cannot redirect this host write.
 // GitHub uses --body-file; the existing GitLab command contract remains unchanged.
-function openPr(dir, { branch, title, body, baseBranch, forge, log, traceId }) {
+// `endpoint` (§4.8) is scrubbed out of the body HERE, at the one point where the body
+// becomes an argument to a forge command: one call site covers both forges, the body file
+// and the body passed by value, so the file and the value can never disagree. Absent — the
+// default mode of every run that names no `modelEndpoint` — leaves the body byte-identical.
+function openPr(dir, { branch, title, body, baseBranch, forge, endpoint, log, traceId }) {
   const ghCmd = process.env.PIPELINE_GH_CMD;
   let bodyDir;
   try {
+    const published = scrubEndpoint(body, endpoint);
     bodyDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pipeline-pr-body-'));
     const bodyFile = path.join(bodyDir, 'body.md');
-    fs.writeFileSync(bodyFile, body, { encoding: 'utf8', flag: 'wx', mode: 0o600 });
-    const { cli, args } = prCommand(forge, { branch, title, body, bodyFile, baseBranch });
+    fs.writeFileSync(bodyFile, published, { encoding: 'utf8', flag: 'wx', mode: 0o600 });
+    const { cli, args } = prCommand(forge, { branch, title, body: published, bodyFile, baseBranch });
     const r = ghCmd
       ? runCommand(ghCmd, {
         cwd: dir,
         encoding: 'utf8',
-        env: { ...process.env, PR_BRANCH: branch, PR_TITLE: title, PR_BODY: body,
+        env: { ...process.env, PR_BRANCH: branch, PR_TITLE: title, PR_BODY: published,
           PR_BODY_FILE: bodyFile, PR_CLI: cli },
       })
       : spawnSync(cli, args, { cwd: dir, encoding: 'utf8' });
@@ -212,13 +279,20 @@ function publish(cfg, ctx, log, traceId) {
   }
 
   const title = `${issue.id}: ${issue.title || 'pipeline task'}${outcome.status === 'partial' ? ' [PARTIAL]' : ''}`;
-  const body = buildPrBody({ issueMarkdown, status, verify, outcome, branch: ws.branch, runId });
+  // One run is in endpoint mode or in default mode, decided by the config (§4.8). The same
+  // value does both halves: it adds the mode's two lines to the body, and it names the
+  // address openPr strips from the body on the way to the forge.
+  const endpoint = cfg.modelEndpoint;
+  const body = buildPrBody({ issueMarkdown, status, verify, outcome, branch: ws.branch, runId, endpoint });
   const pr = openPr(ws.dir, {
-    branch: ws.branch, title, body, baseBranch: ws.defaultBranch, forge: cfg.forge, log, traceId,
+    branch: ws.branch, title, body, baseBranch: ws.defaultBranch, forge: cfg.forge, endpoint, log, traceId,
   });
   if (pr.ok) result.prUrl = pr.url;
   else result.prError = pr.error;
   return result;
 }
 
-module.exports = { publish, buildPrBody, pushBranch, openPr, prCommand, extractPrUrl, FORGES };
+module.exports = {
+  publish, buildPrBody, pushBranch, openPr, prCommand, extractPrUrl, FORGES,
+  scrubEndpoint, endpointForms, ENDPOINT_SENTENCE, CONFIG_NAMED, PLACEHOLDER,
+};

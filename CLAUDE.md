@@ -177,7 +177,15 @@ note keys are cited so the trail back to the run survives.
   answer differs from what the bug would produce — not just its presence.
   The non-empty half of this rule was itself *filed as a memory and not promoted*, and the
   same defect shipped again two tasks later; the "plausible and wrong" half was added after
-  three more instances in one day. (`repo-52m-note-4`; STATUS defects 2, 5, 7, 8.)
+  three more instances in one day.
+  **The hardest version of it is a third party answering the question**, because then the
+  value is someone else's claim rather than your scaffolding's mistake: an alternate model
+  endpoint reports whatever model name was requested, so a container's own "which model am
+  I" answer describes that server's politeness and not this run. `repo-yf0` records the name
+  the *run config* asked for and labels it `named in the run config, not verified by the
+  server`. When a fact comes from across a boundary you do not control, record who said it,
+  and prefer the party that can actually know. (`repo-52m-note-4`; STATUS defects 2, 5, 7,
+  8; change-log row `model-endpoint`.)
 - **All runner Beads access goes through `runner/bd.js`** (`bd()` / `bdJson()`). That is
   the seam `PIPELINE_BD_CMD` stubs, and it is the only reason the Docker-free acceptance
   tests can exercise runner code at all. New runner code that shells `bd` directly is
@@ -370,7 +378,16 @@ the pipeline working on the pipeline's own code. The rules:
   And `sh scripts/test-forge.sh` (`tests/unit/forge.test.js`), which needs node and git
   only: run it if you touch `runner/publish.js`'s PR step or `runner/config.js`'s `forge`
   key, because the review request's URL is what the report and the verdict recorder key
-  on, and a summary line recorded as the link is well-formed and false.
+  on, and a summary line recorded as the link is well-formed and false — and because it is
+  where endpoint mode's address scrub is driven through `publish()` for BOTH forges with a
+  default-mode control, which is the only way to see a caller that forgot to thread
+  `cfg.modelEndpoint` through — and `sh scripts/test-pr-body.sh`
+  (`tests/unit/pr-body.test.js`), node only: run it if you touch `buildPrBody`, `openPr` or
+  the scrub, because that suite carries the scrubber's NEAR-MISS fixtures — whole scrubbed
+  sentences rather than "the host is no longer in there" — and the near misses are the only
+  thing that separates replacing the longest form first from replacing the bare host first,
+  which leaves `http://[endpoint]:8080/v1` standing behind a placeholder that claims the
+  address was removed (change-log row `model-endpoint`).
   Any new Docker-free suite belongs beside them in
   `tests/unit/`, and its seam stub must be a `.js` file invoked through
   `process.execPath`, never a `#!/bin/sh` script: `spawnSync` without a shell fails such a
