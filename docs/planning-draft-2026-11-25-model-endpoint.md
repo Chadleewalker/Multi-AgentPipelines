@@ -367,6 +367,36 @@ installed CLI, version 2.1.332); manifest row field `mode: "endpoint"`; PR sente
   variables.
 - `MSYS_NO_PATHCONV=1` on the mount-bearing docker call.
 
+**Live trial, 2026-12-01 — passed.** After all five tasks merged (PRs 189–193), one small
+task on the private fixture target ran end to end in endpoint mode against a locally hosted
+model behind a key-protected bridge on the operator's network (an `http` endpoint at a
+private-range address; the address and config stay in a git-ignored run config). Result:
+`done`, verified on attempt 1, 80 s active, 8 diff lines; the review request was closed
+unmerged so the fixture task stays available. What it settled, from the list above:
+
+- The real proxy accepted the mounted generated rules, and the real egress check reported
+  "the model endpoint answers, everything else blocked" from inside the task network.
+- `main()` handed the endpoint key, not the token, down to the launch: the container held
+  no Anthropic credential and had no other route, and the work arrived.
+- Claude Code (the CLI baked into the fixture image) ran with every Anthropic address
+  blocked and reached an `http` endpoint through the proxy.
+- `MSYS_NO_PATHCONV=1` on the mount-bearing docker call held on the Windows host.
+- The manifest row, the report and the review request carried the mode and the
+  config-named model; the request body and the pushed diff carried no endpoint address.
+
+What it did NOT settle:
+
+- The two timeout variables and `read_timeout 60 minutes`: nothing was silent long enough.
+- An `https` endpoint (the tunnel rule) and a self-signed certificate.
+- A task of real size, and several tasks at once.
+- That a server's own model id differs from the configured name: this bridge echoes back
+  whatever name it is sent, so the container reported the configured name.
+
+Found in review of the last task and filed as a bug: the review-request scrub matches the
+endpoint's host NAME case-sensitively (a numeric address is unaffected), and it covers the
+request body only — not files the agent commits, and not the model name, which can itself
+be a path. Use a numeric address and a private target until that is planned and built.
+
 **Decided by Chad, 2026-11-30:** the generated rules carry a fixed `read_timeout 60 minutes`
 line, placed after `cache deny all`. The proxy's default drops a connection that is silent
 for 15 minutes, while decision 1 gives Claude Code 30. B1's literal rule lists, its issue
