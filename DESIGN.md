@@ -876,7 +876,17 @@ source of truth.
     server. The PR body carries one fixed sentence saying the work came through an
     alternate endpoint. **The endpoint's host never appears in a PR body:** text the
     container wrote is embedded there, so the host replaces every occurrence of it — full
-    URL, host:port or bare host — with `[endpoint]` before publishing. Host-side messages
+    URL, host:port or bare host — with `[endpoint]` before publishing. **Every form is
+    matched without regard to letter case, in the scheme as well as the host**: a host name
+    is case-insensitive to every resolver, the URL parser lower-cases whatever the config
+    wrote, and the text being scrubbed is mostly the container's — the agent, the issue
+    spec and the acceptance output each re-spell the address as they please, and an
+    exact-case match publishes those spellings while every "the address is gone" check
+    stays green. Only the matched run changes: the words around it keep their text and
+    their own letter case. Three things are out of scope and stay known limits — the files
+    the agent *commits* are not scrubbed, the model name the body shows is not scrubbed
+    (it is the name the run config gave, which is the point of showing it), and the
+    manifest, the report and the run log are not scrubbed. Host-side messages
     and the git-ignored `runs/` may name the address; tracked files never carry a user's
     real one, and tests and examples use one fixed fixture address from the private range.
     **No run config names `modelEndpoint` until every task under that row has merged** —

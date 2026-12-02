@@ -357,8 +357,12 @@ by `[endpoint]` across the whole body**: full URL first, then host:port, then th
 since replacing the bare host first would leave the scheme, port and path standing around
 the placeholder. The whole body, because most of a PR body is text the container wrote — the
 change summary, the acceptance output, a spec concern — plus the issue spec itself, and any
-of them can name the endpoint. The manifest and the report are *not* scrubbed: they stay on
-the host under the git-ignored `runs/`.
+of them can name the endpoint. Each form is matched **in any letter case**, scheme included,
+because that container text re-spells the address however it likes and a host name is
+case-insensitive to every resolver; the words around a replacement keep their own case. The
+manifest, the report and the run log are *not* scrubbed — they stay on the host under the
+git-ignored `runs/` — and neither are the files the agent committed, which a reviewer reads
+in the branch itself.
 
 
 ### Host success evidence (2026-10-27)
