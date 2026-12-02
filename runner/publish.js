@@ -154,13 +154,27 @@ function endpointForms(endpoint) {
   return [...forms].sort((a, b) => b.length - a.length || a.localeCompare(b));
 }
 
-// Plain split/join rather than a built regex: the forms are addresses, not patterns, and a
-// `.` in an address must match a literal dot and nothing else.
+// Each form is matched WITHOUT REGARD TO LETTER CASE, in the scheme as well as the host.
+// A host name is case-insensitive to every resolver, and most of the body is text the
+// container wrote: the agent, the issue spec and the acceptance output all re-spell the
+// address in whatever case they please (`HTTP://Models.Example.Test:8080/v1`), and an
+// exact-case replacement leaves those spellings standing — the address published, with
+// every "the body no longer contains the address" check still green. The WHATWG URL
+// parser lower-cases a host, so the config's own spelling and the derived forms can
+// already disagree in case before any text is read.
+//
+// The forms are still addresses, not patterns: each one is escaped on its way into the
+// pattern, so a `.` matches a literal dot and nothing else. The replacement is a function
+// so the placeholder's own characters can never be read as `$`-substitutions, and only the
+// matched run is touched — the words around it keep their text and their letter case.
+const REGEXP_SPECIAL = /[.*+?^${}()|[\]\\]/g;
+const escapeForm = (form) => form.replace(REGEXP_SPECIAL, '\\$&');
+
 function scrubEndpoint(text, endpoint) {
   const forms = endpointForms(endpoint);
   if (!forms.length) return text;
   let out = String(text);
-  for (const form of forms) out = out.split(form).join(PLACEHOLDER);
+  for (const form of forms) out = out.replace(new RegExp(escapeForm(form), 'gi'), () => PLACEHOLDER);
   return out;
 }
 

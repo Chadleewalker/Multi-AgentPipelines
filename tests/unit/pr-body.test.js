@@ -215,6 +215,44 @@ for (const [endpoint, input, want, label] of cases) {
 }
 check('scrub: a dot in an address is a literal dot, not a regex wildcard',
   scrubEndpoint('192x168x50x10 stays', EP) === '192x168x50x10 stays');
+
+// Letter case. Every form is matched without regard to case, in the SCHEME as well as the
+// host (change-log row `model-endpoint`): a host name is case-insensitive to every
+// resolver, the URL parser lower-cases whatever the config wrote, and most of the body is
+// container text that re-spells the address however it pleases. The near misses here are
+// the only thing that separates a case-insensitive replacement from a case-sensitive one —
+// "the body no longer contains the exact string the config wrote" is green either way.
+// Each expected value is a whole sentence, so the surrounding words and THEIR letter case
+// are pinned alongside the replacement.
+const NAME_EP = { url: 'https://models.example.test:8443', model: 'm' };
+const CAP_EP = { url: 'https://Models.Example.Test:8443', model: 'm' };
+const caseCases = [
+  [NAME_EP, 'GET HTTPS://Models.Example.Test:8443 now', 'GET [endpoint] now',
+    'the config lower case, the text mixed — scheme and host both ignored for case'],
+  [NAME_EP, 'dial MODELS.EXAMPLE.TEST:8443 now', 'dial [endpoint] now', 'host:port shouted'],
+  [NAME_EP, 'ping mOdElS.eXaMpLe.TeSt now', 'ping [endpoint] now', 'bare host in a third mix'],
+  [CAP_EP, 'GET https://models.example.test:8443 now', 'GET [endpoint] now',
+    'the config capitalised, the text lower case'],
+  [CAP_EP, 'host Models.Example.Test:8443 and MODELS.example.TEST end', 'host [endpoint] and [endpoint] end',
+    'the config capitalised, one form as written and one shouted'],
+  [CAP_EP, 'at HTTPS://MODELS.EXAMPLE.TEST:8443/v1/chat end', 'at [endpoint]/v1/chat end',
+    'a longer path than the config URL, shouted — the path survives, the address does not'],
+  [{ url: 'http://192.168.50.10:8080/v1', model: 'm' }, 'GET HTTP://192.168.50.10:8080/v1 now',
+    'GET [endpoint] now', 'a numeric address whose SCHEME is the only thing with letters'],
+];
+for (const [endpoint, input, want, label] of caseCases) {
+  const got = scrubEndpoint(input, endpoint);
+  check(`scrub case: ${label} (got ${JSON.stringify(got)})`, got === want);
+}
+// The replacement is case-insensitive, never case-DESTROYING: nothing but the matched run
+// may change, and text that merely resembles the address is not the address.
+check('scrub case: the letter case of the words around a replacement is kept',
+  scrubEndpoint('AlphA ping Models.Example.TEST fine OMEGA', NAME_EP) === 'AlphA ping [endpoint] fine OMEGA');
+check('scrub case: text that is not the address is left alone whatever its case',
+  scrubEndpoint('EXAMPLE.TEST and Models and MODELSxEXAMPLExTEST and port 8443 stay', NAME_EP)
+  === 'EXAMPLE.TEST and Models and MODELSxEXAMPLExTEST and port 8443 stay');
+check('scrub case: the placeholder is written literally, not as a substitution pattern',
+  scrubEndpoint('ping models.example.test now', NAME_EP) === 'ping [endpoint] now');
 check('scrub: no endpoint leaves the text untouched, address-shaped or not',
   scrubEndpoint('ping 192.168.50.10 now', undefined) === 'ping 192.168.50.10 now'
   && scrubEndpoint('ping 192.168.50.10 now', {}) === 'ping 192.168.50.10 now');

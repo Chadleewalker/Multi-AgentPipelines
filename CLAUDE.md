@@ -398,7 +398,13 @@ the pipeline working on the pipeline's own code. The rules:
   sentences rather than "the host is no longer in there" — and the near misses are the only
   thing that separates replacing the longest form first from replacing the bare host first,
   which leaves `http://[endpoint]:8080/v1` standing behind a placeholder that claims the
-  address was removed (change-log row `model-endpoint`).
+  address was removed. The same fixtures carry the other half of that argument, found by the
+  live trial rather than by any test: each form is matched in ANY LETTER CASE, scheme
+  included, because the body being scrubbed is mostly the container's words and a host name
+  is case-insensitive to every resolver — an exact-case match publishes
+  `HTTP://Models.Example.Test:8080/v1` with every "the address is gone" check still green,
+  so the discriminating fixtures are the ones whose planted case DIFFERS from the config's
+  (change-log row `model-endpoint`).
   Any new Docker-free suite belongs beside them in
   `tests/unit/`, and its seam stub must be a `.js` file invoked through
   `process.execPath`, never a `#!/bin/sh` script: `spawnSync` without a shell fails such a

@@ -1519,9 +1519,42 @@ on attempt 1 in 80 s of active time. It settled the real proxy accepting and enf
 generated rules at the egress check, the key hand-off, Claude Code running with Anthropic
 blocked over an `http` endpoint, and the mode, model label and address scrub in a real
 review request. It did not settle the idle timeouts, an `https` endpoint, a task of real
-size, or the premise above — the bridge used echoes the name it is sent. A bug is filed for
-the scrub's case-sensitive host-name match. Full record:
-`docs/planning-draft-2026-11-25-model-endpoint.md`, "Live trial, 2026-12-01".
+size, or the premise above — the bridge used echoes the name it is sent. The bug it did
+file, the scrub's case-sensitive host-name match, is **fixed** (`repo-783`, below). Full
+record: `docs/planning-draft-2026-11-25-model-endpoint.md`, "Live trial, 2026-12-01".
+
+**The scrub ignores letter case (`repo-783`).** Each form is now matched case-insensitively,
+in the scheme as well as the host — the forms are still escaped on the way into the pattern,
+so a `.` in an address matches a literal dot and nothing else, and the replacement is a
+function so the placeholder can never be read as a `$`-substitution. The reason it matters is
+*whose* text is being scrubbed: a host name is case-insensitive to every resolver, the WHATWG
+URL parser lower-cases whatever the config wrote, and the body is mostly the container's
+words — the agent, the issue spec and the acceptance output each spell the address in
+whatever case they like, so an exact-case match publishes `HTTP://Models.Example.Test:8080/v1`
+with the scrubber reporting success. Everything else about the replacement is unchanged:
+longest form first, the whole body, both forges, the body file and the body by value, and
+nothing at all replaced when the run names no `modelEndpoint`. The words around a replaced
+address keep their text and their own letter case.
+
+Frozen suite `tests/acceptance/repo-783/` — `scrub-any-case.js` (criteria 1 and 2, 64
+checks, the real `runOneTask` through its existing seams) and `guard-scrub-unchanged.js`
+(criteria 3 and 4, 42 checks, pinning today's numeric-address, exact-spelling, near-miss and
+default-mode behaviour). The re-runnable half went where it can be re-run:
+`tests/unit/pr-body.test.js` gains the **case near misses** — whole scrubbed sentences for a
+lower-case config against mixed-case text, a capitalised config against lower-case text, a
+shouted `host:port`, a shouted URL with a longer path than the config's, and a numeric
+address whose scheme is the only thing carrying letters — and `tests/unit/forge.test.js`
+drives mixed-case text through `publish()` for both forges, beside the default-mode control
+that publishes planted text untouched. Dropping the `i` flag was run as a mutation before
+shipping: 40 of `scrub-any-case.js`'s 64 checks go red, 7 in `tests/unit/pr-body.test.js`
+and 12 in `tests/unit/forge.test.js`, and `guard-scrub-unchanged.js` stays green at 42 —
+which is what says the guard is pinning today's behaviour rather than the new behaviour.
+
+Three things remain deliberately unscrubbed, each a known limit rather than an oversight:
+the files the agent *commits* (a reviewer reads them in the branch, and rewriting a diff
+would be rewriting the work), the model name the body shows (it is the name the run config
+gave — showing it is the point), and the manifest, the report and the run log, which stay on
+the host under the git-ignored `runs/`.
 
 ## What's next
 

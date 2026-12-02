@@ -237,6 +237,38 @@ try {
     ctl.value.includes(planted) && !ctl.value.includes('[endpoint]'));
   check('publish: default mode adds no alternate-endpoint sentence',
     !ctl.value.includes(publishMod.ENDPOINT_SENTENCE));
+
+  // The same route, with the address spelled in OTHER LETTER CASES than the run config
+  // used — the shape container text actually arrives in, since a host name is
+  // case-insensitive to every resolver and the URL parser lower-cases what the config
+  // wrote. Driven through publish() for both forges for the same reason as the block
+  // above: a caller that forgot to thread cfg.modelEndpoint through is invisible to the
+  // pure scrubber. A name host, not a numeric one, so the HOST carries letters too.
+  const NAME_EP = { url: 'https://Models.Example.Test:8443', model: 'fixture-local-model' };
+  const mixed = 'bridge at HTTPS://models.example.test:8443 answered; dial MODELS.EXAMPLE.TEST:8443 worked; ping mOdElS.eXaMpLe.TeSt fine.';
+  const mixedCtx = (branch) => ({
+    ...ctx(branch),
+    issueMarkdown: '# x-1: thing\n\nThe spec names Models.Example.TEST too.',
+    status: { changeSummary: mixed, specConcerns: [mixed] },
+    verify: { acceptance: 'pass', regressions: 'absent', acceptanceOutput: mixed },
+  });
+  for (const [forge, cli] of [['github', 'gh'], ['gitlab', 'glab']]) {
+    const branch = `task/x-1-epcase-${cli}`;
+    git(work, 'switch', '-q', '-c', branch);
+    const res = publishMod.publish({ forge, modelEndpoint: NAME_EP }, mixedCtx(branch), quietLog, 't');
+    const rec = fs.readFileSync(bodyLog, 'utf8').trim().split(/\r?\n/).map(JSON.parse).pop();
+    check(`publish/${cli}: a mixed-case address still opens the review request`,
+      res.prUrl === 'https://review.example.test/x/2' && rec.cli === cli);
+    for (const [where, body] of [['by value', rec.value], ['body file', rec.file]]) {
+      if (body === null || body === undefined) continue; // GitLab is handed no body file.
+      check(`publish/${cli}: the ${where} body contains the host in NO letter case`,
+        !body.toLowerCase().includes('models.example.test'));
+      check(`publish/${cli}: the ${where} body kept the words around every mixed-case replacement`,
+        body.includes(scrubbed));
+      check(`publish/${cli}: the ${where} body scrubbed the issue text's spelling too`,
+        body.includes('The spec names [endpoint] too.'));
+    }
+  }
   restoreEnv();
 } finally {
   restoreEnv();
