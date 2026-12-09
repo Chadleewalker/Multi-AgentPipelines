@@ -86,6 +86,17 @@ prevent.
   plausible test implied by the Description must trace back to a criterion. An orphan on
   either side is a spec bug — flag it now, because after the freeze it cannot be fixed
   during a run.
+- **Requirements that never became a criterion.** Do the previous check as an inventory,
+  not an impression. List every statement of required behaviour in the Description and the
+  Constraints, and beside each the numbered criterion that covers it. A statement with no
+  criterion is a finding, unless the spec marks it `[untested: <reason>]` where it stands.
+  Report the number of such marks, and report as a finding any mark whose reason is not a
+  reason a script could not check the statement. The coding agent can read and run the
+  frozen tests, so a sentence that no criterion repeats obliges nothing: in the 2026-12
+  local-model trial four of nine passing runs on the hardest tasks were wrong, each time on
+  a requirement written in the Description and tested nowhere ("a log that is not in time
+  order still gives the right report, at any size" was one). Every one of those runs was
+  green.
 
 ## Output
 

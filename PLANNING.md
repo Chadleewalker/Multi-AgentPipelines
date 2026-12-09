@@ -202,6 +202,20 @@ Pair them up (§3.2): every acceptance criterion names the test that proves it; 
 names the criterion it serves. **An orphan on either side is a spec bug** — fix the spec
 or the tests before going further, never during a run.
 
+**Then pair the prose with the criteria (§3.2).** The pairing above starts from the numbered
+list, so it cannot see a requirement that never became a number. Read the Description and
+the Constraints once more and, for every statement of required behaviour, name the
+criterion that covers it. A statement with none takes one of two outcomes:
+
+- it gets a criterion and a test; or
+- it is marked `[untested: <reason>]` in the spec, where it stands.
+
+Count the `[untested]` marks and carry the count into the approval pass (step 5), beside the
+guard count, so the user approves the gaps knowingly instead of not seeing them. The coding
+agent can read and run the frozen tests, so a sentence nothing checks obliges nothing: in
+the first trial of a local model, four of nine passing runs on the hardest tasks were wrong,
+each on a requirement written in the task text and tested nowhere, and every one was green.
+
 Then run the freeze gate (§3.2, move 1) — **before** the approval pass, so a test that
 cannot fail is caught before the user signs off on it:
 
@@ -251,6 +265,10 @@ this file with what was done about it — accepted, rejected with a reason, or d
 user is approving intent, not auditing reviews, so this is not something they have to read;
 it is there so that "the panel raised nine things and all nine were handled" is a claim
 anyone can check later instead of taking on trust.
+
+**The draft states two counts per spec:** the guards (from the freeze gate, step 4) and the
+`[untested]` marks (from the prose pairing, step 4), each mark with its reason. Zero is
+stated as zero.
 
 **Developers may go deeper (§3.3):** the plain-English criteria are the required gate,
 but the actual test files from step 3 are open for inspection — a developer who wants
