@@ -781,6 +781,16 @@ ambiguity critic was not given H2) and what was done:
 
 ## H3 — the held-back result decides the outcome (hard)
 
+**Issue `repo-6c0`, parked (`deferred`), depends on `repo-13o` and `repo-7sa`. Acceptance test
+written at `tests/acceptance/repo-6c0/` (`a-outcome.js`, `b-guards.js`, `lib/harness.js`; 828 lines),
+uncommitted. Red on today's code and red in the state the task starts from (H0, H1, H2 merged):
+criteria 1 to 4 fail (79 checks), all 60 guard checks of criteria 5 and 6 pass. Proven able to
+pass: 187 checks green against a reference implementation built outside the repository, with the
+three earlier frozen tests still green on it and no existing frozen test turned red. Proven to
+discriminate: 45 deliberately wrong implementations tried, 44 caught; the one not caught is a fixed
+`timeoutMs`, which the spec marks `[untested]` (table in
+`runs/planning/heldback/test-report-H3.md`). Frozen 2026-12-09 on Chad's approval and pushed; parked, run not approved.**
+
 **Depends on H1 and H2 (the `runHeldBack` contract below) and on H0 (issue `repo-7sa`). H0 must
 be merged before H3 is run: H3 is the task that makes held-back tests decide outcomes, and H0 is
 what keeps the held-back commit out of the task workspace. Task order after H3: H5a (the
@@ -857,7 +867,7 @@ Allowed implementation files: runner/run.js, schemas/run.schema.json, README.md,
   them.
 - No new dependencies. The frozen acceptance tests are never edited.
 
-### Done means (tests in tests/acceptance/<H3>/)
+### Done means (tests in tests/acceptance/repo-6c0/)
 
 Fixture: every case drives the real `runOneTask` with the real `runner/heldback.js`, against a
 bare repository in the system temp folder holding one `main` commit with a
@@ -961,6 +971,27 @@ The log object passed in has only `info`, `error`, `runId`, `trace` and `taskDir
      first input with `hasCommits: false`.
    - In `schemas/run.schema.json` the root and the task row have `additionalProperties: false`,
      and the row's `required` list does not include `heldBack`.
+
+Readings pinned 2026-12-09, after the test was written. They are part of these criteria:
+
+- Criterion 3, `ref-unreadable` case: the entry starting `branch pushed for review:` is not
+  required there, because the branch cannot be pushed when the remote is unreachable
+  (criterion 2 requires `pushed` false). It is required in the exit-1 and `no-tests` cases.
+- "Exactly one `bd note` call has the sentence as its whole note text" means a call whose
+  arguments are exactly `note`, the issue id and the sentence; and exactly one `bd note` call
+  in the run matches `/held-back/i`. The same single-note rule holds in the partial-then-fail
+  case.
+- Criterion 5, last case (no ref): "exactly as today" is checked against literals — the
+  attempt notes, the full list of Beads calls, the row's key set and the pull-request body.
+- Criterion 1, no ref: the row has no `heldBack` key.
+- Criterion 4: each pattern is tested as a regular expression against 40 lowercase hex
+  characters (accepted) and 39 characters, upper case and `HEAD` (rejected). No `type` is
+  required on `result`, `reason`, `commit` or `testedCommit`.
+- One call of `log.info` or `log.error` is one run-log line.
+- The partial-pass case runs with a run-config wall-clock budget of 6 ms, which has no effect on
+  a correct runner and exposes a `timeoutMs` derived from the run config. A fixed `timeoutMs`
+  passed to `runHeldBack` stays behind the `[untested]` mark.
+- Not tested: held-back output in run-log lines other than the override line.
 
 Guards: 2 (criteria 5 and 6). Untested marks: 2.
 
@@ -1074,6 +1105,15 @@ was done:
 
 ## H5a — the report and the pull request show a task's held-back result (medium)
 
+**Issue `repo-lh4`, parked (`deferred`), depends on `repo-6c0` (H3). Acceptance test written at
+`tests/acceptance/repo-lh4/` (`a-report.js`, `b-pr-body.js`, `c-pass-through.js`, `lib/`; 1118
+lines), uncommitted. Red on today's code and red in the state the task starts from (H0 to H3 in
+place): criteria 1 to 4 fail (48 checks), all 10 guard checks pass. Proven able to pass: 90 checks
+green against a reference change built outside the repository and deleted, with no existing test
+turned red. Proven to discriminate: 68 deliberately wrong implementations tried, 67 caught; the one
+not caught is a case the spec leaves unspecified (table in
+`runs/planning/heldback/test-report-H5a.md`). Frozen 2026-12-09 on Chad's approval and pushed; parked, run not approved.**
+
 **Depends on H3 (the `heldBack` key on a manifest row). Order after H3: H5a, then H4, then H5b.
 H5a comes directly after H3 because H3's fixed Beads sentence sends the reader to the run
 report. Until H5a is merged, the held-back detail exists only in `run.json`, so H3 is not used
@@ -1137,7 +1177,7 @@ Allowed implementation files: runner/report.js, runner/publish.js, runner/run.js
 - The skipped-task block is not part of this task (that is H5b).
 - The two existing unit suites on the list may be extended; no criterion depends on them.
 
-### Done means (tests in tests/acceptance/<H5a>/)
+### Done means (tests in tests/acceptance/repo-lh4/)
 
 Fixture: plain Node scripts. Each first deletes every inherited `GIT_*` and `PIPELINE_*`
 variable, `RUN_DIR` and `NODE_TEST_CONTEXT`, and every git commit it makes uses an explicit
@@ -1210,6 +1250,22 @@ Manifest B has four rows: `t-fail-bare` (result `fail`, no `output` key); `t-fai
    from today's output; `buildPrBody` of the criterion 3 input without `heldBack` equals a
    literal; neither text matches `held-back` in any letter case.
 
+Readings pinned 2026-12-09, after the test was written. They are part of these criteria:
+
+- Criterion 4's fixture uses a `verify.json` with `regressions: 'pass'`, and the line before the
+  held-back line is exactly `- Regression suite: **pass**`.
+- Beyond the numbered criteria the test asserts only what the Description states: a row that
+  carries build output and evidence as well (the fail block comes before the later blocks; the
+  output is inserted unchanged apart from the trim and drawn like an evidence block of the same
+  text); whole-text equality for the fixed manifests; criterion 3 on a second input (partial,
+  endpoint mode, second attempt); `heldBack` of `null` or `undefined` gives today's
+  pull-request body; `renderReport` does not modify the manifest it is given.
+- Criterion 5 compares against two further literals of today's output besides the one named:
+  the first fixed manifest without `heldBack`, and the second pull-request input.
+- No outcome is specified, and none is tested, for: a fail or error row with no
+  `verification` object (the held-back step never writes one); an error row with no
+  `reason`; an `output` that is not a string.
+
 Guards: 1 (criterion 5). Untested marks: 1.
 
 Critic findings (testability, `runs/planning/heldback/critic-testability-H5.json`; scope,
@@ -1243,6 +1299,15 @@ Critic findings (testability, `runs/planning/heldback/critic-testability-H5.json
   H5b, where it is accepted.
 
 ## H4 — held-back tests are required in endpoint mode (medium)
+
+**Issue `repo-ku6`, parked (`deferred`), depends on `repo-lh4` (H5a). Acceptance test written at
+`tests/acceptance/repo-ku6/test.js` (735 lines), uncommitted. Red on today's code and red on the
+state the task starts from (H0 to H3 in place): criteria 1 to 5 fail (25 checks), all 23 guard
+checks pass. Proven able to pass on both states: 124 checks green against a reference
+implementation built outside the repository and deleted, with no existing frozen test turned red.
+Proven to discriminate: 29 deliberately wrong implementations caught (table in
+`runs/planning/heldback/test-report-H4.md`). Not proven anywhere: the time-bound check's own
+Linux fixture (its logic was shown with a Windows stand-in outside the test). Frozen 2026-12-09 on Chad's approval and pushed; parked, run not approved.**
 
 **Depends on H5a for file order only (both change `runner/run.js`). Next in order: H5b. After
 H4 a skipped task is named in the run log and in `run.json`; the run report names it only after
@@ -1324,7 +1389,7 @@ Allowed implementation files: runner/run.js, runner/heldback-required.js, schema
   `.js` files of that folder).
 - The schema's root and task row keep `additionalProperties: false`; `skipped` is optional.
 
-### Done means (tests in tests/acceptance/<H4>/)
+### Done means (tests in tests/acceptance/repo-ku6/)
 
 Fixture: plain Node scripts. Each first deletes every inherited `GIT_*` and `PIPELINE_*`
 variable, `RUN_DIR` and `NODE_TEST_CONTEXT`, then sets the seams itself, and every git commit it
@@ -1442,6 +1507,29 @@ Fixture F, built fresh for each case that uses it:
      `runner/run.js`. Both are red on `main` today, because `runner/concerns.js` is not on
      `main`, so they cannot be guards for this task.
 
+Readings pinned 2026-12-09, after the test was written. They are part of these criteria:
+
+- "No workspace is prepared" for a skipped task is checked three ways, because a count of
+  folders afterwards cannot see one that was prepared and removed: no folder named for a
+  skipped task appears in the workspace root at any time during the run; exactly one
+  `bd memories` call is made per task that runs (workspace preparation makes that call); and
+  the skip line is the only log entry traced to a skipped task.
+- "Each skipped task is named once in the log" means exactly one log entry traced to that
+  task and exactly one message starting `skipped ` for it. The queue-summary line also
+  contains the ids.
+- "Git's message goes to the log only": neither the text after `held-back check failed: ` nor
+  any line of it of 20 or more characters appears in `run.json` or `report.md`, and
+  `run.json`'s root keys in that case are the same seven as in a normal run plus `skipped`.
+- The two task rows are compared as a set; the manifest writer orders rows itself.
+- "The text of `runQueue`" is taken from the first `function runQueue(` (with or without
+  `async`) or `const`/`let`/`var runQueue =` in the comment-stripped file. A re-export from
+  another file does not count as defined in `runner/run.js`.
+- If the text of `runQueue` contains `networkDown(`, the test does not execute it (that script
+  reaches Docker with no seam) and fails the criteria that need it by name.
+- The unit suite is started with `PIPELINE_*`, `GIT_*` and `NODE_TEST_CONTEXT` removed.
+- The time-bound check is reached only once the new module exists, so it prints nothing in the
+  red state on any platform; on Windows it prints a `NOTE` and is skipped.
+
 Guards: 1 (criterion 6). Untested marks: 3.
 
 Critic findings (testability, one pass; full text in
@@ -1497,7 +1585,7 @@ green: 17 checks fail, all 6 guard checks pass. Proven able to pass: 32 checks g
 reference change built outside the repository and deleted; the existing report tests stayed green.
 Proven to discriminate: 22 deliberately wrong renderings, each caught (table in
 `runs/planning/heldback/test-report-H5b.md`). Pure function test: no git, no stubs, nothing
-platform-specific. Waiting for Chad's approval to freeze.**
+platform-specific. Frozen 2026-12-09 on Chad's approval and pushed; parked, run not approved.**
 
 **Depends on H4 (the `skipped` array in `run.json`). Last of the three.**
 
@@ -1836,7 +1924,7 @@ implementation built outside the repository and deleted, with H6's test still gr
 to discriminate: 23 deliberately wrong implementations, each caught (table in
 `runs/planning/heldback/test-report-H7.md`). Not proven on this host: the test on Linux; the
 symbolic-link-to-a-file case has never been executed anywhere and the link-to-a-folder case only
-through a Windows stand-in. Waiting for Chad's approval to freeze.**
+through a Windows stand-in. Frozen 2026-12-09 on Chad's approval and pushed; parked, run not approved.**
 
 ### Description
 
