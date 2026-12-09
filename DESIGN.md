@@ -62,6 +62,7 @@ work — the design doesn't care when.
 | Design doc | Project intent, architecture, decisions + why | `DESIGN.md` in the project's repo | Amendable via change protocol |
 | Task spec | One bounded task: description, constraints, "Done means" criteria, attempt log | A Beads issue | Frozen at approval |
 | Acceptance tests | Machine-checkable proof of each criterion | `tests/acceptance/<issue-id>/` in the repo | Frozen at approval (verifier `git diff`-checks them) |
+| Held-back tests (optional; required in endpoint mode) | A second proof of the same criteria that the coding agent never sees | The ref `refs/pipeline/heldback/<issue-id>` in the repo, outside every branch | Frozen at approval; never present in a task workspace (4.4) |
 
 **Epics group specs; they are never work.** The three levels above are the whole of what
 runs. Beads also supports a hierarchical parent (`bd create -t epic`, children carrying
@@ -106,6 +107,22 @@ doc level is: all five fields must round-trip through a `bd` dump so scripts can
 task branch's fork point from the integration branch (`git merge-base <defaultBranch> <branch>`, see 3.4). The verifier diffs
 the test paths against that fork point; any difference is tampering, regardless of test
 results.
+
+**Held-back tests** (change-log row `held-back-tests`). The coding agent can read and run
+the frozen acceptance tests, so "they pass" proves the agent satisfied what it could see. A
+spec may therefore carry a second, smaller set written at planning from the same criteria —
+different inputs, boundary cases, error cases — and stored as one commit under the ref
+`refs/pipeline/heldback/<issue-id>`, whose tree holds the tests at
+`tests/heldback/<issue-id>/`. A ref outside `refs/heads` and `refs/tags` is not fetched
+by an ordinary clone, so the workspace the runner prepares (4.2) does not contain it, and the
+container has no route to the git host from which to fetch it (4.8). One case needs care: a
+clone from a path on the same machine links the remote's whole object store instead of
+transferring what the branches reach, which would put the held-back commit inside the
+workspace's `.git` with no ref pointing at it — so the runner clones with `--no-local`, which
+makes a path remote behave like a network one. The set is frozen at
+approval like the acceptance tests, and proven red by the same freeze gate before it is
+stored. Who runs it, and when, is 4.4. It is optional for a run on the Claude subscription
+and **required for a run in endpoint mode** (4.4).
 
 ### 3.2 The pipeline for producing specs
 
@@ -543,6 +560,34 @@ source of truth.
    owned by the verifier task and cited as a frozen input by the runner and report tasks
    (mirroring `status.schema.json`) — and its output is fed into the next coding attempt
    as feedback.
+
+   **Held-back tests are run by the host, after the container has exited** (3.1; change-log
+   row `held-back-tests`). The verifier above shares a container and a workspace with the
+   coding agent, so nothing it can read is hidden from the agent; a test set the agent must
+   not see cannot be run there. When a task's outcome is `done` or `partial`, its success
+   evidence is complete (4.11) and the file-scope gate has passed (4.5), and the task has a
+   held-back ref, the runner fetches that ref on the host and starts a second, short-lived
+   container from the same image: **no coding agent, no credential, no network**
+   (`--network none`), a clean checkout of the task branch's head — exactly the commit that
+   would be published — and the held-back tests mounted read-only at
+   `tests/heldback/<issue-id>/`, over anything the branch put there. It runs
+   `<verifyCommand> tests/heldback/<issue-id>/`, the command read from the fork-point config
+   like every other gate. Deterministic scaffolding, no LLM (hard rules 2 and 7). A pass
+   leaves the outcome as it was. A fail **overrides the outcome to `failed`** (4.11): the
+   branch is pushed for review, no pull request is opened, and the run report shows the
+   held-back output to the human. **Nothing from a held-back run is ever fed back to a
+   coding agent** — there is no retry on it, and the note written to the Beads issue (which
+   a later attempt's agent reads) says only that the held-back tests failed, never how:
+   feedback would turn the hidden set into a visible one after a single round. A held-back
+   run that cannot produce a verdict — the remote cannot be asked whether the ref exists,
+   the ref cannot be fetched, the container cannot start, the time cap is hit — is `failed`
+   too, and never a pass. **In endpoint mode a task with no held-back ref is not run**: when
+   the run reads its ready queue the runner asks the remote once which held-back refs
+   exist, skips each task without one before preparing a workspace, leaves its issue
+   untouched, and names it with the reason in the run log, the run manifest and the report.
+   If that question cannot be answered, every ready task is skipped with a reason that says
+   so. A skipped task is not an outcome and has no row in the manifest's task list. On the
+   Claude subscription a task with no held-back ref runs exactly as before.
 5. **Git isolation; the host pushes everything that exists, PRs only what passed.** Every
    task gets a fresh branch off `main`; nothing touches `main`. After the container exits,
    the runner pushes the task branch **whenever it has commits — including WIP commits
@@ -798,6 +843,7 @@ source of truth.
     | Internal error | 30 | failed | blocked | if commits exist | no |
     | Wall-clock kill (host `docker kill`, no exit code) | — | failed, timeout noted | blocked | if commits exist | no |
     | Out-of-scope final branch (host file-scope gate) | 0/1/… → overridden | failed | blocked | **no** | no |
+    | Held-back tests fail, or give no verdict (host step, 4.4) | 0 → overridden | failed, held-back noted | blocked | yes (WIP) | no |
 
     The runner distinguishes done from partial by reading `verify.json`. The required build
     gate is part of the exit-0 condition, not a separate row the runner interprets: the
@@ -1440,3 +1486,4 @@ version (`Status: READY v1.0`). The *document* still has a version; its *rows* n
 | 2026-11-25 | model-endpoint | **A run may send its containers to one user-named model endpoint instead of to Anthropic** — opt-in, per run, and replacing the Anthropic route rather than adding to it (§4.7, §4.8, §4.12, §6, §8; hard rule 6 reworded in `CLAUDE.md` to "exactly one credential and exactly one route out … never both in the same run"). A run config may carry `modelEndpoint` — `{ url, model, streamIdleTimeoutMs, byteStreamIdleTimeoutMs }`, the two timeouts defaulting to 1800000 ms; with the key absent every path behaves exactly as before. **Declared here, built after, one task at a time in this order:** (B1) a host-side generator for the proxy rule text and a network script that mounts it when handed `PIPELINE_ENDPOINT_SCHEME` / `_HOST` / `_PORT` — a destination is a host-and-port pair, forwarded requests for `http`, a tunnel for `https`, the shared proxy image untouched; (A) the config key, its accept/refuse table and the container launch — `ANTHROPIC_BASE_URL`, the two timeouts, `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`, the endpoint key from `.env.pipeline` as `PIPELINE_ENDPOINT_KEY` passed by name as `ANTHROPIC_API_KEY`, and no subscription token; (B2) preflight hands the endpoint down and the pre-run egress check becomes mode-aware — the endpoint answers (an answer from the endpoint, not a squid error page), `api.anthropic.com` and two other hosts are blocked, no direct route, all before any Beads call; (C1) the rate-limit probe becomes a plain reachability request to the endpoint; (C2) the manifest, report and PR body state the mode and the model *as named in the run config*, and the endpoint host is replaced with `[endpoint]` in any PR body. `http` is accepted only to a private-range IPv4 literal; same-machine addresses and URLs carrying credentials are refused. No run config names `modelEndpoint` until all five have merged. A live trial against a real endpoint follows the last merge | The pipeline could only run on a Claude subscription, and a user with a model server on their own network had no way to point a run at it short of widening the allowlist — which hard rule 6 forbids for good reason. The rule was never really "Anthropic only"; it was "one credential, one enumerated route, nothing added for convenience", and that survives intact when the one route is *replaced* for a whole run rather than joined by a second. Replacement, not addition, is the load-bearing choice: a container that can reach both a local endpoint and Anthropic has two routes out, and a credential for one could leak down the other. Rules are generated and mounted rather than baked so the shared proxy image never contains a user's address and default-mode runs are byte-for-byte what they were. The run record names the model from the config because an endpoint that accepts any requested name would otherwise record a local-model run under a Claude model id — non-empty, well-formed and false, the failure this repo keeps paying for. Two things stay unproven until the live trial and are recorded as such: that the real proxy enforces the generated rule text, and that Claude Code runs cleanly with every Anthropic address blocked. One cost is accepted, not solved: during a rate-limit pause a dead endpoint reads as "resume", bounded by the attempt cap |
 | 2026-12-03 | endpoint-concurrency | **The `concurrency` cap is 8 when the run config names a model endpoint; it stays 3 on the Claude subscription** (§4.12, §7) — amending `repo-teq`, which fixed one literal cap of 3 for every run. Default 1 in both modes. A value outside the range is refused at load time, naming `concurrency` and the range that applies to that config. `runner/config.js` keeps exporting `MAX_CONCURRENCY` (3) and adds a second constant for the endpoint cap; the worker pool, the pause gate and the manifest schema are unchanged. | The cap of 3 exists to protect one subscription usage window. In endpoint mode no subscription is drawn on, and on 2026-12-02 a four-at-once trial against a local model server was refused by a limit whose reason did not apply to it. Keeping 3 for subscription runs keeps that protection and leaves `repo-teq`'s frozen test valid as written. |
 | 2026-12-09 | requirement-coverage | **The planning coverage check also pairs the prose with the criteria** (§3.2) — amending the coverage check, which paired "Done means" items with tests only. Every statement of required behaviour in a spec's description and constraints is covered by a numbered "Done means" item, or carries an explicit `[untested: <reason>]` mark; the count of marks is reported in the approval pass beside the guard count. **Built here**, all playbook text: `PLANNING.md` steps 4 and 5, and one added check in `advisors/testability.md` that does the pairing as an inventory. No code reads the mark and nothing gates on it. | In the 2026-12 trial of a local model, 4 of 9 runs that passed the frozen tests on the hardest tasks were wrong in hand-run checks the model had not seen, each time on a requirement written in the task text that no criterion repeated. The coding agent can read and run the frozen tests, so a sentence nothing checks obliges nothing, and the old check started from the numbered list and could not see what never became a number. |
+| 2026-12-09 | held-back-tests | **A spec may carry a second test set the coding agent never sees, run by the host after the container exits** (§3.1, §4.4, §4.11). Stored as one commit under `refs/pipeline/heldback/<issue-id>` in the target repo, outside every branch, so the task workspace does not contain it; run in a second container with no agent, no credential and no network against a clean checkout of the branch head; a fail or a missing verdict overrides `done`/`partial` to `failed` (branch pushed, no PR). No retry and no feedback to any coding agent, including through the Beads attempt note. **Required in endpoint mode**, where a task with no held-back ref is skipped and named; optional on the Claude subscription. **Declared here, built after**, in small tasks: a clone that cannot carry the held-back commit (`--no-local`), the host step, its wiring into the outcome, the endpoint-mode requirement, the report and pull-request text, and the planning tool that stores a set under its ref. | In the 2026-12 trial of a local model, 9 of 9 runs on the three hardest tasks passed the frozen tests and 4 of those 9 were wrong in hand-run checks the model had not seen; the subscription model was right in 3 of 3. The frozen tests are visible to the agent by design — they are its target — so a model that stops when they pass is reported `done`. The verifier cannot run a hidden set because it shares the agent's container; the host can. No retry because one round of feedback makes the hidden set visible. |
