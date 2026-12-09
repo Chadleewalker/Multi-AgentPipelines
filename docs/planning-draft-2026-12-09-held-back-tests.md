@@ -207,6 +207,13 @@ interactively.
 
 # The tasks (drafted 2026-12-09, after the criteria were drafted against the code)
 
+**Linux dry check, 2026-12-09 (with Chad's permission).** The tests for `repo-7sa`, `repo-gvm`,
+`repo-h6w`, `repo-13o`, `repo-nb4` and `repo-1bm` were each run once in the pipeline's own Linux image
+with no network and the repository mounted read-only. Each started cleanly, built its fixtures
+(the symbolic-link fixtures included) and failed for the expected reason, with the same counts as on
+Windows apart from the Linux-only checks becoming active. This proves the red state on Linux; that
+each test turns green against correct code is proven on Windows only.
+
 **Status of this part: draft. No issue exists, no test is written, nothing is frozen.** Three
 fresh-context reviewers each read the runner code and drafted criteria for one of the three
 "likely tasks" above. Their drafts came back with 31, 17 and 18 criteria against the playbook's
@@ -248,7 +255,7 @@ the task container, the forge and Docker. None needs Docker, a network or `bd`.
 `tests/acceptance/repo-7sa/test.js`, uncommitted. Freeze gate 2026-12-09: RED with the control
 green (exit 0); 4 guards for this spec; 1 untested mark. Proven able to pass: with the one-word
 fix applied temporarily, every check except the unit-suite wiring check turned green; the fix
-was then removed. Not frozen: waiting for Chad's approval.**
+was then removed. Frozen 2026-12-09 on Chad's approval and pushed; parked, run not approved.**
 
 ### Description
 
@@ -327,8 +334,7 @@ green. Proven able to pass: 57 checks green against a reference implementation b
 repository and deleted. Proven to discriminate: 27 deliberately wrong implementations, each caught
 (table in `runs/planning/heldback/test-report-H1.md`). Six wordings the test author found open were
 pinned in this text to the reading the test takes. Not proven on this host: criterion 5 and the
-whole test on Linux; first exercised when the task runs in its container. Not frozen: waiting for
-Chad's approval.**
+whole test on Linux; first exercised when the task runs in its container. Frozen 2026-12-09 on Chad's approval and pushed; parked, run not approved.**
 
 ### Description
 
@@ -566,6 +572,16 @@ Critic findings (testability, ambiguity and scope, one pass each; full text in
 
 ## H2 — a held-back run with no verdict, and cleanup (medium)
 
+**Issue `repo-13o`, parked (`deferred`), depends on `repo-gvm`. Acceptance test written at
+`tests/acceptance/repo-13o/test.js` (741 lines), uncommitted. Red on today's code with the control
+green, and red in the state the task starts from (H1 merged, H2 not: all six criteria fail, all 5
+guard checks pass, H1's frozen test green). Proven able to pass: 97 checks green against a
+reference implementation built outside the repository and deleted, with H1's test still green on
+it. Proven to discriminate: 20 deliberately wrong implementations, each caught (table in
+`runs/planning/heldback/test-report-H2.md`). One sentence of the spec about the clock was found
+not to hold and is corrected, with a fixture added for it. Run time about 75 seconds on this host.
+Not proven on this host: the test on Linux, and the no-Docker-program part of criterion 2. Frozen 2026-12-09 on Chad's approval and pushed; parked, run not approved.**
+
 ### Description
 
 After this task `runHeldBack` always resolves: it never throws when called and its promise
@@ -612,7 +628,7 @@ Allowed implementation files: runner/heldback.js, tests/unit/heldback.test.js, s
 - H1's results for `absent`, `pass` and `fail`, its Docker arguments and its invocation rules
   do not change.
 
-### Done means (tests in tests/acceptance/<H2>/)
+### Done means (tests in tests/acceptance/repo-13o/)
 
 Fixture: the same isolation as H1 (the test first deletes every inherited `GIT_*`,
 `PIPELINE_*`, `RUN_DIR` and `NODE_TEST_CONTEXT` variable, points `HOME` and
@@ -654,8 +670,7 @@ as before the call.
    Elapsed time is never asserted.
    - `timeoutMs: 1`, stub `run` sleeps 60 seconds: the stub log holds one `run` call and
      exactly one `kill` call, whose arguments are exactly `kill` and the `--name` value of the
-     `run` call. (A clock started at function entry would reach the cap before any `run`
-     call.)
+     `run` call. (A clock started at function entry may reach the cap before any `run` call; the second fixture in the readings below is the one that proves where the clock starts.)
    - `timeoutMs: 1000`, and the stub's `kill` makes the `run` process exit 0: still `timeout`.
    - `timeoutMs: 1000`, a stub `kill` that only records the call, and a stub `run` that ends
      by itself after 10 seconds, creating a marker file as it ends: the marker does not exist
@@ -677,6 +692,35 @@ as before the call.
    none starting `FAIL`, and prints at least one line that starts `PASS` or `ok` and contains
    `timeout`, counting both output streams. This is a wiring check: it proves the suite was
    extended and still runs; criteria 1 to 5 are the proof of behaviour.
+
+Readings pinned 2026-12-09, after the test was written. They are part of these criteria:
+
+- Where the clock starts is proven by a fixture of its own: reading `cfg.targetRepoRemote` and
+  `cfg.image` each blocks for 4.5 seconds, the cap is 8000 ms and the stub exits 0 at once; the
+  result is `pass` and there is no `kill` call. (An implementation that does its git work with
+  blocking calls cannot have its timer fire before the `run` command starts, so a 1 ms cap
+  alone does not tell a wrong clock from a right one.)
+- `output` on a container that could not start is the text exactly as written, its newline
+  included.
+- The workspace root is also unchanged after `ref-unreadable`, every `config-unreadable`
+  fixture, the three `container-not-started` fixtures and the second timeout fixture. It is not
+  asserted after the third timeout fixture, whose container is still running.
+- "No `verifyCommand` that is a non-empty string" also covers an empty string and a number.
+- `internal` is tested with a `cfg` whose `targetRepoRemote` getter throws and with one whose
+  `image` getter throws. Malformed arguments are not tested.
+- The `kill` command follows H1's invocation rules: its environment has none of the four
+  credential variables and has `MSYS_NO_PATHCONV` equal to `1`.
+- With no `timeoutMs` given and a stub that exits 0, the result is `pass` with no `kill` call.
+  The 15-minute default itself is not waited out.
+- For `checkout-failed`, the fixture branch name exists as a tag but not as a branch: only
+  `refs/heads/<ws.branch>` counts.
+- Only `run` and `kill` calls are counted; other Docker commands at the cap are neither
+  required nor forbidden.
+- The order of the function's steps is not pinned; each fixture holds exactly one fault.
+- The stub's `kill` returns only once the `run` process is gone, so the "whatever the killed
+  process reports" rule is tested the same way on every run.
+- Three fixtures rely on generous time margins (no elapsed time is asserted). A host stalled
+  for many seconds could fail them; that is a known limit of testing a time cap.
 
 Guards: 1 (the last sentence of criterion 5). Untested marks: 3.
 
@@ -851,22 +895,21 @@ The log object passed in has only `info`, `error`, `runId`, `trace` and `taskDir
    no `close`, the row has no `verifiedCommit` key, and the task-container stub ran exactly
    once.
    - Ref present, `run` exit 1: `pushed` is true and the branch is on the remote at
-     `row.heldBack.testedCommit`; the keys of `row.heldBack` are exactly `result`, `commit`,
-     `testedCommit`, `output`; `result` is `fail`, `commit` is the ref's SHA, `output` is a
-     string of at most 1500 characters containing `HB-OUTPUT-MARK`; the Docker log has exactly
-     one `run` call.
+     `row.heldBack.testedCommit`; `row.heldBack` deep-equals `{ result: 'fail', commit: <the
+     ref's SHA>, testedCommit: <that branch commit>, output: <exactly what the Docker stub
+     wrote, untrimmed; it is shorter than 1500 characters> }`; the Docker log has exactly one
+     `run` call.
    - The same with `regressions: 'fail'` (an outcome that would have been `partial`): `result`
      is `fail` and the common assertions above hold.
    - Ref present but its commit has no file under `tests/heldback/app-888/`: `row.heldBack`
-     has `result: 'error'` and `reason: 'no-tests'`; `pushed` is true; the Docker log has no
-     `run` call.
+     deep-equals `{ result: 'error', reason: 'no-tests', commit: <the ref's SHA> }`; `pushed`
+     is true; the Docker log has no `run` call.
    - Ref present, and the task-container stub renames the bare remote's folder just before
-     exiting 0: `row.heldBack` has `result: 'error'` and `reason: 'ref-unreadable'`; `pushed`
-     is false; the Docker log has no `run` call.
+     exiting 0: `row.heldBack` deep-equals `{ result: 'error', reason: 'ref-unreadable' }`;
+     `pushed` is false; the Docker log has no `run` call.
 
-   In the two `error` cases every key of `row.heldBack` is one of `result`, `reason`, `commit`,
-   `testedCommit`, `output`, and a `commit` or `testedCommit` that is present equals the real
-   SHA.
+   (Tightened 2026-12-09 to deep-equality: H1 pins `output` as untrimmed and H2 pins exactly
+   which keys each reason carries.)
 3. **What is recorded about an override.** In the exit-1 case of criterion 2: exactly one
    `bd note` call has the FAILED sentence (with `run-fixture` as the run id) as its whole note
    text, exactly one entry of `row.attemptNotes` equals it, and exactly one entry of
@@ -1448,6 +1491,14 @@ Critic findings (testability, one pass; full text in
 
 ## H5b — the report lists skipped tasks (trivial)
 
+**Issue `repo-1bm`, parked (`deferred`), depends on `repo-ku6` (H4). Acceptance test written at
+`tests/acceptance/repo-1bm/test.js` (326 lines), uncommitted. Red on today's code with the control
+green: 17 checks fail, all 6 guard checks pass. Proven able to pass: 32 checks green against a
+reference change built outside the repository and deleted; the existing report tests stayed green.
+Proven to discriminate: 22 deliberately wrong renderings, each caught (table in
+`runs/planning/heldback/test-report-H5b.md`). Pure function test: no git, no stubs, nothing
+platform-specific. Waiting for Chad's approval to freeze.**
+
 **Depends on H4 (the `skipped` array in `run.json`). Last of the three.**
 
 ### Description
@@ -1478,7 +1529,7 @@ Allowed implementation files: runner/report.js, scripts/test-report.sh, README.m
   `skipped` array through to `run.json` in its given order.
 - The existing report suite on the list may be extended; no criterion depends on it.
 
-### Done means (tests in tests/acceptance/<H5b>/)
+### Done means (tests in tests/acceptance/repo-1bm/)
 
 Fixture: plain Node scripts that call `renderReport`, `writeManifest` and `writeReport` on fixed
 manifests, writing only into a new folder in the system temp folder. Each first deletes every
@@ -1511,6 +1562,18 @@ The array order differs from the order by id.
    equal to each other and to a literal written into the test from today's output; the same
    manifest as criterion 3 with no `skipped` key equals criterion 3's literal without its five
    block lines; none of these texts matches `skipped` in any letter case.
+
+Readings pinned 2026-12-09, after the test was written. They are part of these criteria:
+
+- Criterion 2's comparison with the rendering without `skipped` is made both against a second
+  call of `renderReport` and against a literal of today's output written out in the test.
+- Criterion 4 holds for the empty-tasks manifest too: with no `skipped` key and with
+  `skipped: []` it renders the same text.
+- Manifest S lists `t-2` (stuck) before `t-1` (done), has a `targetRepo`, and neither row
+  has a `heldBack` key. The whole of `renderReport(S)` equals today's literal with the block
+  inserted.
+- No outcome is specified, and none is tested, for a `skipped` value that is not an array or
+  an entry missing `issueId` or `reason`.
 
 Guards: 1 (criterion 4). Untested marks: 0.
 
@@ -1591,7 +1654,7 @@ repository and deleted. Proven to discriminate: 19 deliberately wrong implementa
 (table in `runs/planning/heldback/test-report-H6.md`). Four wordings the test author found open were
 pinned in this text to the reading the test takes. Not proven on this host: the test on Linux (the
 executable-file mode and the rejecting hook rest on shell experiments there); first exercised when
-the task runs in its container. Not frozen: waiting for Chad's approval.**
+the task runs in its container. Frozen 2026-12-09 on Chad's approval and pushed; parked, run not approved.**
 
 ### Description
 
@@ -1765,6 +1828,16 @@ Critic findings (testability, one pass; full text in
 
 ## H7 — the storage tool refuses unsafe requests (medium)
 
+**Issue `repo-nb4`, parked (`deferred`), depends on `repo-h6w`. Acceptance test written at
+`tests/acceptance/repo-nb4/test.js` (734 lines), uncommitted. Red on today's code with the control
+green, and red in the state the task starts from (H6 merged, H7 not: every non-guard criterion
+fails, all 10 guard checks pass). Proven able to pass: 232 checks green against a reference
+implementation built outside the repository and deleted, with H6's test still green on it. Proven
+to discriminate: 23 deliberately wrong implementations, each caught (table in
+`runs/planning/heldback/test-report-H7.md`). Not proven on this host: the test on Linux; the
+symbolic-link-to-a-file case has never been executed anywhere and the link-to-a-folder case only
+through a Windows stand-in. Waiting for Chad's approval to freeze.**
+
 ### Description
 
 `store` gains its safety checks and the `--replace` option: `node scripts/heldback.js store
@@ -1827,7 +1900,7 @@ Allowed implementation files: scripts/heldback.js, tests/unit/heldback-store.tes
 - Node built-ins and the `git` command line only. No new dependencies. The frozen acceptance
   tests are never edited. Fixtures are made at test time in the system temp folder.
 
-### Done means (tests in tests/acceptance/<H7>/)
+### Done means (tests in tests/acceptance/repo-nb4/)
 
 Fixture: as in H6. Under a new folder in the system temp folder (its path resolved to its real
 form), a bare repository as `origin` created with the explicit branch name `trunk`, so its
@@ -1915,6 +1988,29 @@ standard output has no line starting `stored:`.
    run with every `PIPELINE_*` variable and `NODE_TEST_CONTEXT` removed, still exits 0 with at
    least 10 lines starting `PASS` and none starting `FAIL`, counting both output streams (a
    wiring check; criteria 1 to 5 are the proof of behaviour).
+
+Readings pinned 2026-12-09, after the test was written. They are part of these criteria:
+
+- Criterion 6 is a guard for the plain store and the unit suite only. Its sentence about a
+  following `--replace` is new behaviour of this task and is not a guard.
+- Criterion 4: for a fixture whose offending ref is on `origin`, standard error has exactly one
+  line starting `exposed: origin`; lines starting `exposed: local` may also appear there,
+  because a tool that fetches from `origin` to test ancestry may end up holding a
+  remote-tracking ref that contains the commit. The local fixture has exactly three `exposed:`
+  lines.
+- "The check creates no branch and no tag in the target" means `refs/heads/` and `refs/tags/`
+  in the target are identical before and after. Remote-tracking refs are not covered.
+- Criterion 3: the files under the target's `tests/acceptance` folder are untracked files that
+  are present; the outside control folder sits inside a second clone.
+- Criterion 2: the target may hold its own fetched copy of `origin`'s non-default branch; the
+  store is still allowed.
+- After `--replace` in criterion 1 the new commit has exactly the SHA the test computes
+  itself, as in H6.
+- `--replace` when only the target holds the ref overwrites both sides; a relative `--repo`
+  and a relative `--from` are resolved against the working directory.
+- No outcome is specified, and none is tested, for: a bare repository or a sub-folder of a
+  working copy as `--repo`; an `origin` with a detached `HEAD`; which refusal wins when more
+  than one applies; the wording of could-not-run messages other than the symbolic-link path.
 
 Guards: 1 (criterion 6). Untested marks: 1.
 
