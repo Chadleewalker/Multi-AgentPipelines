@@ -4,7 +4,7 @@ Where the build actually is. Update this when something changes — it is the fi
 session reads to pick up the thread, and unlike a machine-local memory folder it travels
 with the repo.
 
-_Last updated: 2026-11-30_
+_Last updated: 2026-12-09_
 
 ## Where things stand
 
@@ -246,6 +246,13 @@ real use. All are fixed.
   differs from its blob inside a Linux container — and the verifier correctly reported a
   clean checkout as *tampered*. Workspaces now clone with `core.autocrlf=false`,
   `core.eol=lf`.
+- **A clone from a folder path copies the whole object store.** Git's local optimisation
+  ignores reachability, so a commit no ref points at — a held-back test suite under
+  `refs/pipeline/heldback/<id>` (§3.1) — arrived inside the workspace's `.git` and
+  `git cat-file -e` handed it over. Workspaces now clone with `--no-local` (`repo-7sa`);
+  the flag is a no-op for a URL remote. Anything else that clones or fetches from a local
+  path is asking for the same thing, and `--filter`/`--depth` are silently ignored there
+  too.
 - **Bind-mounted workspaces are host-owned**, so git's dubious-ownership guard blocks
   every git call inside the container. The entrypoint marks `$WS` a safe directory.
 - **`bd` takes its issue prefix from the working-directory name.** Mounting a repo at
@@ -1556,6 +1563,49 @@ would be rewriting the work), the model name the body shows (it is the name the 
 gave — showing it is the point), and the manifest, the report and the run log, which stay on
 the host under the git-ignored `runs/`.
 
+## A task workspace never contains the held-back commit (`repo-7sa`, 2026-12-09)
+
+Held-back tests (§3.1) are kept on the target repo under `refs/pipeline/heldback/<id>`:
+no branch and no tag reaches them, so a workspace fetched from a git host cannot see them.
+That reasoning was one clone option short. When the configured remote is a **plain folder
+path** — which is how the dogfood target, the fixture repo and every offline suite name it
+— git takes its local optimisation and copies or hardlinks the remote's *entire* object
+store into the new `.git`. Reachability never enters into it: the commit and every test
+file in it sit in the workspace the container is handed, and `git cat-file -e <sha>` exits
+0 on both. No ref points at them, nothing in a `git log` or a `git status` mentions them,
+and the leak is invisible to anything that asks about refs rather than objects.
+
+`prepare()` in `runner/workspace.js` now clones with **`--no-local`**, which asks for the
+regular Git transport instead of the copy. The workspace then receives only what the
+fetched refs reach — branches and tags, so the tag still arrives — and the held-back
+objects never cross. The flag is documented as a no-op when the remote is a URL, so a real
+GitHub remote is byte-for-byte the pre-`repo-7sa` behaviour, and the change is one option
+in one argument list: the returned fields, the forced LF line endings, the `-r2` suffix and
+the `.run/` exclusion are all unchanged, and `scripts/test-workspace-cleanup.sh` (which
+drives the real `prepare()` against a folder-path remote) stays green.
+
+**What makes the new suite worth anything is its control, not its absence.** "The
+held-back commit is not in the workspace" is equally true of a fixture whose remote never
+held one, and would stay green with the work reverted — the shape `CLAUDE.md` calls
+plausible and wrong. So `tests/unit/workspace-no-local.test.js` runs a **plain `git clone`
+of the very same remote first** and requires it to *contain* both the commit and the test
+blob; only then does it assert the absence in `prepare()`'s workspace. If git ever changes
+what a local clone copies, that control goes red and says so, rather than the suite quietly
+passing for a new reason. It also refuses a borrowed alternate object store
+(`.git/objects/info/alternates`), because `--shared` would restore every held-back object
+by reference while `cat-file` in a freshly packed workspace still looked clean.
+
+Proven both ways before shipping: with `--no-local` removed from a copy of
+`runner/workspace.js`, exactly five checks go red (the commit, the blob, reading the blob
+out by path, and both of the same in the `-r2` workspace) and nothing else moves. The
+behavioural half is `tests/acceptance/repo-7sa/` (frozen, never re-run) plus the
+re-runnable `scripts/test-workspace-no-local.sh` — 29 checks, Docker-free, network-free and
+`bd`-free, so it runs inside a task container.
+
+Still open, and not this task's: nothing *puts* a commit under `refs/pipeline/heldback/<id>`
+yet, and nothing merges one back in at verify time. This task closes the leak that would
+have made that machinery pointless; the machinery itself is unbuilt.
+
 ## What's next
 
 **The queue drained again on 2026-07-26**, after `repo-4l8` (the epic filter, planned and
@@ -1698,15 +1748,29 @@ design's central bet, and it is the first day it paid out repeatedly.
 
 ## Test suites
 
-All but twenty drive real Docker and share one network, so they must never run concurrently
+All but twenty-one drive real Docker and share one network, so they must never run
+concurrently
 (`test-runner-memory.sh`, `test-changelog.sh`, `test-sanitize.sh`,
 `test-agent-hooks.sh`, `test-network-names.sh`, `test-proxy-rules.sh`,
 `test-model-endpoint.sh`, `test-lock.sh`,
 `test-sweep-hygiene.sh`, `test-concurrency.sh`, `test-pause-gate.sh`,
 `test-sweep-assertions.sh`, `test-trace.sh`, `test-verdict.sh`, `test-audit-runs.sh` and
-`test-scope-gate.sh`, `test-workspace-cleanup.sh`, `test-forge.sh`, and
+`test-scope-gate.sh`, `test-workspace-cleanup.sh`, `test-workspace-no-local.sh`,
+`test-forge.sh`, and
 `test-uninstall-write-protection.sh` and `test-harness.sh` are the exceptions —
 see below; they need neither).
+
+**Known stale, and left honest rather than made confidently wrong:** that enumeration and
+its count describe each other, not the suite directory. Ten further suites under `scripts/`
+contain no `docker` call at all and are absent from it — `test-bd-seams.sh`,
+`test-bd-shim.sh`, `test-done-earned.sh`, `test-freeze-gate.sh`,
+`test-planning-playbook.sh`, `test-pr-body.sh`, `test-report.sh`, `test-spec-lint.sh`,
+`test-status-schema.sh` and `test-verifier-buffer.sh` — of which all but
+`test-report.sh` and `test-status-schema.sh` are network-free as well (those two shell
+`npx` for AJV, so they fail inside a task container where the registry is blocked, which is
+not the same claim as "needs no Docker"). `CLAUDE.md` keeps its own enumeration and is
+stale in its own way. Re-deriving both lists at once is a host obligation: it is not a
+matter of appending names, because the two docs disagree about what the exception means.
 **`scripts/test-all.sh` is the sweep** — it holds a lock, runs every suite sequentially,
 kills one that hangs (`--timeout`, default 900s), **reclaims what each suite leaked after
 every suite** (change-log row `repo-zje`), and writes per-suite logs plus a summary table
@@ -1749,9 +1813,10 @@ editing the sweep. Flags: `--list`, `--only <substr>`, `--skip <substr>`, `--fai
 | `scripts/test-verifier.sh` (also) | the required build gate (change-log row `repo-cl9`) — build fail forces exit 1, a clean build passes, a worktree buildCommand edit is ignored, and a frozen build helper edit is tampering |
 | `scripts/test-scope-gate.sh` | the final file-scope gate (change-log row `repo-cl9`) — exact-list acceptance, malformed/unsafe/absent lists failing closed, committed/untracked/deleted/renamed out-of-scope paths named, and `readScopePolicy` reading the fork-point config |
 | `scripts/test-workspace-cleanup.sh` | runner clone cleanup on setup failure, task completion, and error; explicit keep behavior; PR verifier task and fork-point worktree cleanup |
+| `scripts/test-workspace-no-local.sh` | a task workspace never contains the held-back commit (change-log row `held-back-tests`) — against a plain-folder-path remote holding a commit under `refs/pipeline/heldback/<id>`, the commit and its test blob absent while a default clone of the same remote still carries both, no `refs/pipeline/` ref and no borrowed alternate object store, and preparation otherwise unchanged (returned fields, the tag, forced LF under a hostile global `autocrlf`, `.run/issue.md`, the `.run/` exclusion, the `-r2` suffix) |
 | `scripts/test-uninstall-write-protection.sh` | retired host-hook removal preserves unrelated settings, backs up the exact before bytes, refuses ambiguous layouts and drift, and supports recovery |
 
-**`scripts/test-runner-memory.sh` is one of the twenty suites that need no Docker**
+**`scripts/test-runner-memory.sh` is one of the twenty-one suites that need no Docker**
 (repo-dhp): it
 drives both §3.6 memory channels plus the `shouldFileMemory` outcome gate through the
 `PIPELINE_BD_CMD` seam, so it runs anywhere — including inside a task container, where

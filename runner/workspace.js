@@ -72,9 +72,19 @@ function prepare(cfg, issueId, issueMarkdown, log, traceId) {
   // Force LF: this workspace exists only to be bind-mounted into a Linux container, and
   // a Windows host's autocrlf would make every file differ from its blob inside the
   // container — which the verifier's tamper diff would (correctly) read as tampering.
+  //
+  // `--no-local` is load-bearing, not tidiness (§3.1 "Held-back tests", change-log row
+  // `held-back-tests`). When the remote is a plain folder path git's default is the local
+  // optimisation: it copies or hardlinks the whole object store, so a commit kept under
+  // refs/pipeline/heldback/<id> — and every test file in it — is readable inside the
+  // workspace's `.git` even though no ref points at it, and `git cat-file` hands it over.
+  // Asking for the regular Git transport instead means the workspace receives only what
+  // the fetched refs reach: branches and tags, never the held-back commit. The flag is
+  // documented as a no-op when the remote is a URL, so a real GitHub remote is unaffected.
   const clone = spawnSync(
     'git',
-    ['-c', 'core.autocrlf=false', '-c', 'core.eol=lf', 'clone', '--quiet', cfg.targetRepoRemote, dir],
+    ['-c', 'core.autocrlf=false', '-c', 'core.eol=lf', 'clone', '--quiet', '--no-local',
+      cfg.targetRepoRemote, dir],
     { encoding: 'utf8' }
   );
   if (clone.status !== 0) {
