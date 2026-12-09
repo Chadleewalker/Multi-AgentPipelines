@@ -4,10 +4,30 @@ Where the build actually is. Update this when something changes — it is the fi
 session reads to pick up the thread, and unlike a machine-local memory folder it travels
 with the repo.
 
-_Last updated: 2026-11-30_
+_Last updated: 2026-12-09_
 
 ## Where things stand
 
+**Held-back tests, step one of nine (`repo-gvm`, 2026-12-09):** the design amendment
+(change-log row `held-back-tests`) declared a second, agent-invisible test set run by the
+host, to be **built after** in small tasks; nine are frozen and this is the first
+implemented. `runner/heldback.js` now exports `runHeldBack(cfg, {ws, issueId, runId,
+timeoutMs}, log, traceId)` and returns `absent`, `pass` or `fail` — it asks the remote for
+`refs/pipeline/heldback/<issue-id>` by exact name, exports the branch commit's tree and the
+held-back commit's tests into two sibling folders under the workspace root, reads
+`verifyCommand` from the **fork-point** `pipeline.config.json`, and runs one
+`--network none` container with the four credential variables deleted from its environment.
+**Nothing calls it**, by design: wiring it into the outcome is `repo-6c0`. Four behaviours
+are deliberately `repo-13o`'s and are absent here — a remote that cannot be asked, Docker's
+own exit codes 125/126/127, the time cap (`timeoutMs` is accepted and ignored), and removal
+of the two `heldback-*` folders a call leaves behind. One rule is already in force: a
+remote that could not be asked never yields `absent` and never yields `pass`. Also still
+unbuilt from the sequence: the `--no-local` clone that cannot carry the held-back commit
+(`repo-7sa` — `runner/workspace.js` still clones plainly), the storage tool (`repo-h6w`,
+`repo-nb4`), the endpoint-mode requirement (`repo-ku6`) and the report and PR text
+(`repo-1bm`, `repo-lh4`). The new Docker-free suite is `scripts/test-heldback.sh`; what it
+proves beyond the frozen tests, and the eight mutations run against both, are under
+**Test suites** below.
 
 **Selected reliability ports (`repo-1h0`, review candidate):** the owner chose current
 main as the base. The incoming older branch is preserved, not merged wholesale.
