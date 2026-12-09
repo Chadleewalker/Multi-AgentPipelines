@@ -243,30 +243,80 @@ the task container, the forge and Docker. None needs Docker, a network or `bd`.
 
 ## H0 — a task workspace never contains the held-back commit (trivial)
 
+**Issue `repo-7sa`, parked (`deferred`). Acceptance test written at
+`tests/acceptance/repo-7sa/test.js`, uncommitted. Freeze gate 2026-12-09: RED with the control
+green (exit 0); 4 guards for this spec; 1 untested mark. Proven able to pass: with the one-word
+fix applied temporarily, every check except the unit-suite wiring check turned green; the fix
+was then removed. Not frozen: waiting for Chad's approval.**
+
 ### Description
 
-The runner's clone of the target for a task transfers only what the branches and tags reach,
-also when the configured remote is a folder path on the same machine. Today such a clone links
-the remote's whole object store, so a commit stored under `refs/pipeline/heldback/<id>` is
-readable inside the workspace's `.git` although no ref points at it. The clone is made with
-git's `--no-local` option. Nothing else about workspace preparation changes.
+The workspace the runner prepares for a task (`prepare()` in `runner/workspace.js`) contains
+only what the remote's branches and tags reach, also when the configured remote is a plain
+folder path on the same machine. Today a clone from such a path links the remote's whole object
+store, so a commit stored under `refs/pipeline/heldback/<id>`, and the test files in it, are
+readable inside the workspace's `.git` although no ref points at them. After this task neither
+that commit nor any file that exists only in it is present in the workspace. The expected means
+is git's `--no-local` clone option `[untested: the outcome is what matters and criterion 1 pins
+it; any way of cloning that never brings those objects into the workspace is acceptable]`.
+
+Workspace preparation is otherwise unchanged: the same returned fields, the same forced LF line
+endings, tags still arrive, the task branch still takes the `-r2` suffix when its name is
+already on the remote, and `.run/` is still excluded from commits. A new unit suite keeps the
+check alive in the full test sweep.
 
 ### Constraints
 
 Allowed implementation files: runner/workspace.js, tests/unit/workspace-no-local.test.js, scripts/test-workspace-no-local.sh, docs/STATUS.md.
 
-- `prepare()` keeps its return shape and its line-ending settings.
+- No new dependencies. The frozen acceptance tests are never edited.
+- The unit suite is a plain Node script wrapped by the shell script; it needs no Docker, no
+  network and no `bd`.
 
-### Done means (tests in tests/acceptance/<H0>/)
+### Done means (tests in tests/acceptance/repo-7sa/)
 
-1. After `prepare()` against a local bare remote that holds a commit under
-   `refs/pipeline/heldback/app-888`, `git cat-file -e <that commit>` fails in the workspace.
-2. In that workspace `git rev-parse --verify refs/pipeline/heldback/app-888` fails `[guard]`.
-3. In that workspace the task branch exists at the remote's default-branch commit, the
-   returned `forkPoint` equals it, and `.run/issue.md` holds the issue text `[guard]`.
-4. `bash scripts/test-workspace-no-local.sh` exits 0 and prints no line starting `FAIL`.
+Fixture: a bare repository in the system temp folder, given to `prepare()` as a plain folder
+path, with one commit on `main`, a tag on that commit, and a second, unrelated commit under
+`refs/pipeline/heldback/app-888` holding one test file. The test isolates itself from the
+caller's git settings and sets the workspace-root and Beads seams itself.
 
-Guards: 2. Untested marks: 0.
+1. `prepare()` returns `ok: true`, and in the returned workspace `git cat-file -e` exits
+   exactly 1 for the held-back commit and for its test file's blob, while the same two commands
+   exit 0 in the remote.
+2. In that workspace no ref exists under `refs/pipeline/`, and the tag is present `[guard]`.
+3. The returned object's keys are exactly `branch`, `defaultBranch`, `dir`, `forkPoint`,
+   `memoryCount`, `ok`; `branch` is `task/app-888`, `defaultBranch` is `main`, `forkPoint` is
+   the remote's `main` commit and the checked-out commit; `.run/issue.md` holds the issue text
+   passed in; `.git/info/exclude` has a `.run/` line `[guard]`.
+4. With the caller's global git config setting `core.autocrlf=true`, a committed file with LF
+   line endings is byte-identical in the workspace `[guard]`.
+5. When `task/app-888` already exists on the remote, the returned `branch` is
+   `task/app-888-r2` `[guard]`.
+6. `bash scripts/test-workspace-no-local.sh`, run with every `PIPELINE_*` variable removed,
+   exits 0 and prints at least 3 lines starting `PASS` and none starting `FAIL`, counting both
+   output streams. This proves the suite is wired in; criterion 1 is the proof of behaviour.
+
+Guards: 4 (criteria 2 to 5). Untested marks: 1.
+
+Critic findings (testability, one pass; full text in
+`runs/planning/heldback/critic-testability-H0.json`) and what was done:
+
+- Criterion 4 could be passed by an empty script → **accepted**: now criterion 6, with a
+  minimum count of passing lines, both streams, seams removed, and labelled as a wiring check.
+- Line-ending settings had no criterion → **accepted**: criterion 4, a guard under a hostile
+  global setting.
+- Return shape pinned only `forkPoint` → **accepted**: criterion 3 pins the exact key list.
+- "`--no-local`" itself had no criterion → **accepted** as an `[untested]` mark; the outcome is
+  pinned, the mechanism is left open.
+- Fixture not pinned (plain path, no tag on the held-back commit, exit code, positive control,
+  the test file's blob) → **accepted**: all five are in the fixture text and criterion 1.
+- "Nothing else changes" was uncovered → **accepted** in part: tags, the `-r2` suffix and the
+  `.run/` exclusion are now guards; `.run/memory.md` and removal of the workspace after a
+  failed clone are **rejected** as criteria because existing suites already cover them
+  (`tests/unit/workspace-cleanup.test.js`, the memory suite) and this change does not go near
+  them.
+- Inherited environment (git identity, default branch name, seams, ownership check on a
+  fixture under the mounted workspace) → **accepted**: stated in the fixture text.
 
 ## H1 — run a held-back set against a branch (hard)
 
