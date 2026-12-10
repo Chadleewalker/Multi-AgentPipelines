@@ -4,9 +4,30 @@ Where the build actually is. Update this when something changes — it is the fi
 session reads to pick up the thread, and unlike a machine-local memory folder it travels
 with the repo.
 
-_Last updated: 2026-12-09_
+_Last updated: 2026-12-10_
 
 ## Where things stand
+
+**Held-back tests, step two of nine (`repo-13o`, 2026-12-10):** `runHeldBack` now **always
+resolves** — it never throws when called and its promise never rejects — and everything that
+is not a verdict is `{ result: 'error', reason }` with one of eight fixed codes:
+`ref-unreadable`, `fetch-failed`, `no-tests`, `config-unreadable`, `checkout-failed`,
+`container-not-started`, `timeout`, `internal`. The key set per code is the contract, not a
+convenience: `commit` is present whenever the remote listed the ref, `testedCommit` exactly
+when the Docker `run` command was attempted, `output` by the same 1500-character rule as a
+`fail`, and `internal` carries **neither**, however much was already known — an exception the
+module did not anticipate is not a position to report facts from. The time cap is `timeoutMs`
+or the exported `HELDBACK_TIMEOUT_MS` (900000), **its clock starting when the `run` command
+starts** rather than when the function is called, because everything before that is the
+host's own preparation; at the cap `docker kill <name>` runs under the same invocation rules
+as the `run`, is waited for, and the result is `timeout` whatever the killed process then
+reports. Both `heldback-*` folders are removed before the promise resolves, whatever the
+result, and `ws.dir` is left exactly as it was; a removal that fails is a `log.error` and
+nothing more. `absent`, `pass`, `fail`, the Docker arguments and the invocation rules are
+unchanged — `tests/acceptance/repo-gvm/` still passes in full, 68 checks. **Nothing calls it
+yet**, still by design: wiring it into the outcome is `repo-6c0`. The unit suite grew from 52
+to 140 checks; what its new fixtures separate, and the mutations run against them, are under
+**Test suites** below.
 
 **Held-back tests, step one of nine (`repo-gvm`, 2026-12-09):** the design amendment
 (change-log row `held-back-tests`) declared a second, agent-invisible test set run by the
@@ -18,12 +39,14 @@ held-back commit's tests into two sibling folders under the workspace root, read
 `verifyCommand` from the **fork-point** `pipeline.config.json`, and runs one
 `--network none` container with the four credential variables deleted from its environment.
 **Nothing calls it**, by design: wiring it into the outcome is `repo-6c0`. Four behaviours
-are deliberately `repo-13o`'s and are absent here — a remote that cannot be asked, Docker's
-own exit codes 125/126/127, the time cap (`timeoutMs` is accepted and ignored), and removal
-of the two `heldback-*` folders a call leaves behind. One rule is already in force: a
-remote that could not be asked never yields `absent` and never yields `pass`. Also still
-unbuilt from the sequence: the `--no-local` clone that cannot carry the held-back commit
-(`repo-7sa` — `runner/workspace.js` still clones plainly), the storage tool (`repo-h6w`,
+were deliberately `repo-13o`'s and were absent at this point — a remote that cannot be
+asked, Docker's own exit codes 125/126/127, the time cap (`timeoutMs` was accepted and
+ignored), and removal of the two `heldback-*` folders a call leaves behind; **all four are
+built**, see the entry above. One rule was already in force here: a remote that could not be
+asked never yields `absent` and never yields `pass`. The `--no-local` clone that cannot
+carry the held-back commit has since landed too (`repo-7sa`, merged — this paragraph said
+`runner/workspace.js` still clones plainly, and it no longer does). Also still
+unbuilt from the sequence: the storage tool (`repo-h6w`,
 `repo-nb4`), the endpoint-mode requirement (`repo-ku6`) and the report and PR text
 (`repo-1bm`, `repo-lh4`). The new Docker-free suite is `scripts/test-heldback.sh`; what it
 proves beyond the frozen tests, and the eight mutations run against both, are under
@@ -1835,7 +1858,7 @@ editing the sweep. Flags: `--list`, `--only <substr>`, `--skip <substr>`, `--fai
 | `scripts/test-workspace-cleanup.sh` | runner clone cleanup on setup failure, task completion, and error; explicit keep behavior; PR verifier task and fork-point worktree cleanup |
 | `scripts/test-workspace-no-local.sh` | a task workspace never contains the held-back commit (change-log row `held-back-tests`) — against a plain-folder-path remote holding a commit under `refs/pipeline/heldback/<id>`, the commit and its test blob absent while a default clone of the same remote still carries both, no `refs/pipeline/` ref and no borrowed alternate object store, and preparation otherwise unchanged (returned fields, the tag, forced LF under a hostile global `autocrlf`, `.run/issue.md`, the `.run/` exclusion, the `-r2` suffix) |
 | `scripts/test-uninstall-write-protection.sh` | retired host-hook removal preserves unrelated settings, backs up the exact before bytes, refuses ambiguous layouts and drift, and supports recovery |
-| `scripts/test-heldback.sh` | the host-side held-back runner (change-log row `held-back-tests`) — an exactly-matched ref against its near misses, a blob-level export that survives a tree demanding CRLF, the held-back prefix stripped with the neighbouring id excluded, the fork point's `verifyCommand`, both streams in one untrimmed 1500-character tail, the four credentials deleted from Docker's environment, and the task workspace unchanged |
+| `scripts/test-heldback.sh` | the host-side held-back runner (change-log row `held-back-tests`) — an exactly-matched ref against its near misses, a blob-level export that survives a tree demanding CRLF, the held-back prefix stripped with the neighbouring id excluded, the fork point's `verifyCommand`, both streams in one untrimmed 1500-character tail, the four credentials deleted from Docker's environment, and the task workspace unchanged; and since `repo-13o` the no-verdict half — each of the eight reason codes with its exact key set, a container that did not start, the time cap and the one `docker kill` it issues, that it always resolves, and both folders gone with `ws.dir` untouched |
 
 **`scripts/test-runner-memory.sh` is one of the twenty-two suites that need no Docker**
 (repo-dhp): it
@@ -2120,15 +2143,16 @@ a task's held-back set against the branch the container produced (§3.1, §4.4).
 and git only — every case builds throwaway repositories under the OS temp directory and
 replaces Docker with a recording stub through `PIPELINE_DOCKER_CMD`, so it touches neither
 this repo's tree nor its `workspaces/` and `runs/` trees, and it runs inside a task
-container. **`runner/heldback.js` is deliberately unreachable from the runner** so far: the
-module handles `absent`, `pass` and `fail`, and nothing calls it. Four things belong to the
-next task and are not built — what a remote that cannot be asked finally resolves to,
-Docker's own exit codes 125/126/127 (kept out of `fail` here so the distinction cannot be
-lost in the meantime), the time cap (`timeoutMs` is accepted and ignored), and removal of
-the two `heldback-*` folders a call leaves under the workspace root. One rule is already in
-force: a remote that could not be asked never yields `absent` and never yields `pass`,
+container. **`runner/heldback.js` is deliberately unreachable from the runner** so far:
+`repo-gvm` built `absent`, `pass` and `fail`, `repo-13o` built the eight no-verdict reason
+codes, the time cap and the cleanup, and nothing calls any of it — wiring it into the
+outcome is `repo-6c0`. The rule that was in force from the first step is the one worth
+restating: a remote that could not be asked never yields `absent` and never yields `pass`,
 because reading silence as "there is no held-back set" would publish a green that no
-held-back test ever ran.
+held-back test ever ran. Docker's own exit codes 125/126/127 are the same argument one
+layer down — they are `container-not-started`, never `fail`, because a container that never
+started has said nothing about the tree, and reporting silence as a test failure would
+blame the agent for the host.
 
 Where the suite goes past the frozen `tests/acceptance/repo-gvm/`, on purpose, because that
 directory is an artifact of a finished task and is never re-run: an in-tree
@@ -2148,6 +2172,36 @@ credentials left in Docker's environment, and a trimmed output tail. Seven redde
 suite immediately; the eighth (`HEAD` for the branch) was caught only by the frozen suite
 until the unit fixture was given a HEAD on a different branch, which is the whole argument
 for mutating rather than reading.
+
+**`repo-13o` added four more fixtures of that kind**, each separating two implementations the
+frozen `tests/acceptance/repo-13o/` cannot tell apart. A held-back commit carrying three
+**near misses** of the issue prefix and no held-back file — the issue's own directory as a
+*file* of that exact name, the neighbouring id, and the whole prefix appearing further down
+another path — because each is accepted by one of the loose readings of "under
+`tests/heldback/<id>/`", and each runs a container against tests this issue never had. A
+fork-point `verifyCommand` of `true`: present, truthy, and still not a command, so a check
+that asks only whether one is *there* hands `sh -c` the word `true` and the prefix, which
+exits 0 and tests nothing. A branch name that resolves as a **revision** but not as
+`refs/heads/<name>` (`origin/main`), beside the frozen suite's tag of a ghost name. And an
+unexpected failure raised **after** the ref has been listed, which is the only fixture that
+can see the clause "`internal` carries no other key, whatever was already known" — every
+fixture that fails before the remote is asked knows nothing to leak.
+
+Where the clock starts needed **two** checks, not one, and they are not interchangeable. A
+behavioural fixture whose `cfg` getters block for six seconds against a four-second cap
+catches the implementation that records a **deadline at entry** and later asks for the time
+remaining: the remainder is already negative when the container is launched, so a container
+that ran for milliseconds is killed. It cannot catch the other shape — a timer *armed* a few
+lines early, after the blocking reads but before the launch — because by then the six seconds
+are already spent; that one is held structurally, by an ordering check on the source. Both
+were proven by mutation, and each mutation reddens only its own check. The ordering check
+itself had to be corrected during the task: keyed on `startDocker(args)` it matched the
+function's own **parameter list** hundreds of lines above every timer and passed for a module
+whose cap was armed before the container existed, so it keys on the call site
+(`= startDocker(args)`) instead. Five further mutations were run: no cleanup at all (15 red),
+`internal` reporting the commit it knew (1), the `ws` fields read inside the steps rather
+than hoisted, so a malformed `ws` is reported as whichever step touched it first (1), waiting
+for the run process after the kill (1), and letting the killed process report the result (3).
 
 **A full sweep ran** after the five dogfood/queue PRs merged to `main`: all 18
 suites green, including `e2e.sh` (32 assertions, real PR opened and cleaned up). Two were
