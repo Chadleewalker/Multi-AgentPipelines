@@ -22,6 +22,7 @@
 
 set -u
 
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd -P)"   # before any cd below: $0 may be relative
 REPO="${1:?usage: verify-pr.sh <repo-dir> <branch> [<acceptance-dir>]}"
 BRANCH="${2:?usage: verify-pr.sh <repo-dir> <branch> [<acceptance-dir>]}"
 ACCEPT="${3:-}"
@@ -54,6 +55,7 @@ cleanup_worktrees() {
     fi
   done
   rm -f /tmp/vp-accept.$$ /tmp/vp-sib.$$ /tmp/vp-reg.$$
+  [ -n "${MEMO:-}" ] && rm -rf "$MEMO"
   return "$failed"
 }
 trap 'cleanup_worktrees' EXIT
@@ -62,6 +64,24 @@ trap 'exit 143' TERM
 
 WT="$(mktemp -d)" || { echo "verify-pr: cannot create temporary directory" >&2; exit 2; }
 git worktree add -q --detach "$WT" "origin/$BRANCH" || { echo "verify-pr: cannot create worktree" >&2; exit 2; }
+
+# Run each frozen suite file once per checkout (scripts/verify-pr-memo.js says why that is sound):
+# nested [guard] spawns of a suite already run answer with its recorded exit code. Host-side only —
+# the pipeline's verifier and the freeze gate never load it. VERIFY_PR_NO_MEMO=1 turns it off.
+MEMO=""
+if [ "${VERIFY_PR_NO_MEMO:-}" != "1" ]; then
+  MEMO="$(mktemp -d)" || MEMO=""
+  if [ -n "$MEMO" ]; then
+    MEMO_JS="$SCRIPT_DIR/verify-pr-memo.js"
+    # Fail closed to "memo off", never to every suite crashing on a missing preload.
+    [ -f "$MEMO_JS" ] || { echo "  --    memo: $MEMO_JS not found; running without it"; rm -rf "$MEMO"; MEMO=""; }
+  fi
+  if [ -n "$MEMO" ]; then
+    if command -v cygpath >/dev/null 2>&1; then MEMO_JS="$(cygpath -m "$MEMO_JS")"; MEMO_DIR_NODE="$(cygpath -m "$MEMO")"; else MEMO_DIR_NODE="$MEMO"; fi
+    export VERIFY_PR_MEMO_DIR="$MEMO_DIR_NODE"
+    export NODE_OPTIONS="--require \"$MEMO_JS\"${NODE_OPTIONS:+ $NODE_OPTIONS}"
+  fi
+fi
 
 STATUS=0
 fail() { echo "  FAIL  $1"; STATUS=1; }
@@ -185,6 +205,13 @@ fi
 
 # --- 5. Diff shape, reported not judged. A human should look at anything surprising.
 cd "$REPO" || true
+if [ -n "$MEMO" ]; then
+  HITS=0; [ -f "$MEMO/hits" ] && HITS="$(wc -l < "$MEMO/hits" | tr -d ' ')"
+  RAN="$(find "$MEMO" -maxdepth 1 -type f ! -name hits | wc -l | tr -d ' ')"
+  echo "  --    memo: $RAN suite file(s) run once each; $HITS nested re-run(s) answered from the memo (VERIFY_PR_NO_MEMO=1 to disable)"
+else
+  echo "  --    memo: off — every nested guard spawn ran in full"
+fi
 echo "  --    diff shape:"
 git diff --stat "origin/$DEFAULT_BRANCH...origin/$BRANCH" | tail -12 | sed 's/^/        /'
 

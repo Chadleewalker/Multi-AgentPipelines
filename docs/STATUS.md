@@ -1280,12 +1280,12 @@ design's central bet, and it is the first day it paid out repeatedly.
 
 ## Test suites
 
-All but eighteen drive real Docker and share one network, so they must never run concurrently
+All but nineteen drive real Docker and share one network, so they must never run concurrently
 (`test-runner-memory.sh`, `test-changelog.sh`, `test-sanitize.sh`,
 `test-agent-hooks.sh`, `test-network-names.sh`, `test-lock.sh`,
 `test-sweep-hygiene.sh`, `test-concurrency.sh`, `test-pause-gate.sh`,
 `test-sweep-assertions.sh`, `test-trace.sh`, `test-verdict.sh`, `test-audit-runs.sh` and
-`test-scope-gate.sh`, `test-workspace-cleanup.sh`, `test-forge.sh`, and
+`test-scope-gate.sh`, `test-workspace-cleanup.sh`, `test-forge.sh`, `test-verify-pr-memo.sh`, and
 `test-uninstall-write-protection.sh` and `test-harness.sh` are the exceptions —
 see below; they need neither).
 **`scripts/test-all.sh` is the sweep** — it holds a lock, runs every suite sequentially,
@@ -1325,6 +1325,7 @@ editing the sweep. Flags: `--list`, `--only <substr>`, `--skip <substr>`, `--fai
 | `scripts/test-verdict.sh` | the review verdict recorder (change-log row `repo-1ie`) — which run a verdict lands in, what counts as PR-bearing, every refusal writing nothing, and the recorder staying self-contained |
 | `scripts/test-audit-runs.sh` | the run-history audit (change-log row `repo-73k`) — the three-bucket corpus taxonomy, `startedAt` joins, the `specConcerns` channel keys, nearest-rank quantiles, and the pure-reader contract checked by content hash |
 | `scripts/test-forge.sh` | GitHub vs GitLab review requests (change-log row `gitlab-forge`) — each forge's exact argv, the default staying byte-identical `gh pr create`, the PR URL taken as the last URL in the CLI's output (not its last line), exit-0-without-URL and a missing CLI both recorded as errors, `publish()` routing by `cfg.forge`, and the config key rejected by name when misspelt |
+| `scripts/test-verify-pr-memo.sh` | verify-pr's memo of frozen-suite results (change-log row `verify-pr-memo`) — each suite executes once per checkout, a replayed failure keeps its exit code, a different environment, argument, working directory, file or checkout runs for real, a timed-out suite records nothing, and the real verify-pr against throwaway repos: 1 execution instead of 6, CLEAN, BROKEN siblings still BROKEN, nothing left behind |
 | `scripts/test-verifier.sh` (also) | the required build gate (change-log row `repo-cl9`) — build fail forces exit 1, a clean build passes, a worktree buildCommand edit is ignored, and a frozen build helper edit is tampering |
 | `scripts/test-scope-gate.sh` | the final file-scope gate (change-log row `repo-cl9`) — exact-list acceptance, malformed/unsafe/absent lists failing closed, committed/untracked/deleted/renamed out-of-scope paths named, and `readScopePolicy` reading the fork-point config |
 | `scripts/test-workspace-cleanup.sh` | runner clone cleanup on setup failure, task completion, and error; explicit keep behavior; PR verifier task and fork-point worktree cleanup |

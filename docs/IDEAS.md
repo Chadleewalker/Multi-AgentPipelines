@@ -207,6 +207,28 @@ deterministic aggregation, not an agent. Read both before proposing a new agent.
 
 ---
 
+- **Stop frozen-suite guards from nesting, before a task's own tests outgrow the verifier's
+  limit** — the playbook's `[guard]` criterion spawns the frozen suites a task must not break,
+  and nothing stops a guarded suite from carrying a guard of its own. On the first real
+  project they compound: one suite that wraps fifteen others took 565 s alone, a later task
+  that guarded it overran the freeze gate's 10-minute default and would have risked the
+  verifier's 15-minute acceptance timeout (`pipeline/verify.js`) on every attempt, and the
+  host's pre-merge `verify-pr` grew from 18 to about 60 minutes across three consecutive tasks
+  on 2026-12-07/08. Two shapes, not chosen between: a planning rule in `PLANNING.md` (a guard
+  spawns only suites that test something directly, never a suite that is mostly guards — the
+  host's `verify-pr` already re-runs every sibling suite before merge, so nothing is lost); or a
+  mechanism — the guard harness sets a marker in the child's environment and suites written to
+  the house pattern skip their own guard section when they see it (stops the compounding at
+  the root, but only for suites frozen after it lands). Related: `PLANNING.md` step 4;
+  `DESIGN.md` §4.4. 2026-12-08. **2026-12-09: the owner asked for this to be done "whenever it makes
+  sense"** — after the first real project's contact-search chain finishes; on 2026-12-09 twelve of that
+  project's frozen suites spawned others as guards (four of them 18–26 suites each), and its pre-merge
+  `verify-pr` took 31 minutes. Trimming one suite's guard was considered and rejected as too small.
+  **2026-12-10: the `verify-pr` cost is handled** by change-log row `verify-pr-memo` (each suite runs
+  once per checkout and setting; about 5 minutes on the same project). Still open: the freeze gate and the
+  in-container verifier run guards exactly as frozen, so nesting still lengthens a task's own suite
+  and can still approach the verifier's acceptance timeout — the planning rule above is what remains.
+
 - **Have `verdict.js pending` skip e2e-fixture runs, so the list can actually reach
   zero** — the first full read of the pending list (2026-08-06) found 112 rows, of which
   20 were PRs the e2e suite opens against its own fixture repo: test artifacts nobody

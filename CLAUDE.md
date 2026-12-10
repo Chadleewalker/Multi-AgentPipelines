@@ -95,7 +95,7 @@ bash scripts/e2e.sh            # add --keep to leave branches and PRs up for ins
 bash scripts/test-verifier.sh
 bash scripts/test-runner-container.sh
 
-# the seventeen suites that need no Docker — seconds, safe to run anywhere, even in a container
+# the eighteen suites that need no Docker — seconds, safe to run anywhere, even in a container
 bash scripts/test-runner-memory.sh
 bash scripts/test-changelog.sh     # DESIGN.md §12 row identity (CHANGELOG_FILE re-aims it)
 bash scripts/test-sanitize.sh      # publication hygiene (SANITIZE_FIXTURE_DIR re-aims it)
@@ -110,6 +110,7 @@ bash scripts/test-trace.sh         # the traceability ledger — spec-to-code re
 bash scripts/test-verdict.sh       # the review verdict recorder — which run a verdict lands in, and what refuses (change-log row `repo-1ie`)
 bash scripts/test-audit-runs.sh    # the run-history audit — buckets, joins, channels, quantiles, and that it writes nothing (change-log row `repo-73k`)
 bash scripts/test-forge.sh         # GitHub vs GitLab review requests — argv, URL extraction, config (change-log row `gitlab-forge`)
+bash scripts/test-verify-pr-memo.sh # verify-pr runs each frozen suite once per checkout — and a replayed failure stays a failure (change-log row `verify-pr-memo`)
 bash scripts/test-scope-gate.sh    # the host file-scope gate
 bash scripts/test-workspace-cleanup.sh # runner clones and verifier worktrees are removed
 bash scripts/test-uninstall-write-protection.sh # narrowly remove retired host hooks with backup and drift checks
