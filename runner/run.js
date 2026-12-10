@@ -26,6 +26,7 @@ const { runTask, inspectImageId } = require('./container');
 const { createPauseGate } = require('./pause');
 const { fileMemoryNotes, shouldFileMemory } = require('./memory');
 const { checkScope, admitScope, readScopeConfig } = require('./scope');
+const { runHeldBack } = require('./heldback');
 const { publish } = require('./publish');
 const { writeManifest, writeReport } = require('./report');
 const { spawnScript } = require('./host-shell');
@@ -77,6 +78,23 @@ function modelFacts(cfg, status) {
   }
   const named = cfg.modelEndpoint.model;
   return { mode: 'endpoint', ...(named ? { model: named } : {}) };
+}
+
+// Held-back tests have the last word on a success (§4.4, change-log row `held-back-tests`).
+// What a `fail` or a missing verdict leaves on the Beads issue is ONE fixed sentence and
+// nothing else — no reason code, no output, no file name. The held-back set is the half of
+// the specification the agent is not allowed to read, and the issue is the one artifact a
+// future attempt's container is handed: a diagnosis recorded there would hand the next
+// attempt the answers it is being tested on. The detail is on the host, where the human
+// reviewing the run already looks, and the sentence says so.
+const HELD_BACK_HEADLINES = Object.freeze({
+  fail: 'HELD-BACK TESTS FAILED',
+  error: 'HELD-BACK TESTS GAVE NO VERDICT',
+});
+function heldBackNoteFor(runId, result) {
+  return `run ${runId}: ${HELD_BACK_HEADLINES[result]} — outcome overridden to failed. `
+    + `The detail is in the run report on the host (runs/${runId}/report.md) `
+    + 'and is deliberately not recorded here.';
 }
 
 const REPO_ROOT = path.join(__dirname, '..');
@@ -379,6 +397,51 @@ async function runOneTask(cfg, issue, log, token, gate) {
     log.error(tr, `file-scope gate blocked the branch (${scopePolicy} policy): ${scope.reason || (scope.disallowedPaths || []).join(', ')} — nothing pushed, no PR (§4.5)`);
   }
 
+  // ---- held-back tests (§4.4, change-log row `held-back-tests`): the last word on a
+  // success. The set lives on the remote under `refs/pipeline/heldback/<issue-id>`, never
+  // enters the task workspace, and is run by the HOST after the container has exited — so
+  // the agent can neither read the tests it is judged by nor edit them. runHeldBack is
+  // deterministic scaffolding and always resolves (hard rule 7); its answer is read here
+  // and nowhere else.
+  //
+  // It is asked ONCE, and only for a task that has otherwise earned its success: the
+  // outcome is `done` or `partial`, the success evidence is complete, and the file-scope
+  // gate passed. Anything else has already failed on its own terms, and asking a remote —
+  // let alone launching a second container — to re-decide a verdict that cannot change is
+  // work for no answer. A `stuck` task never even has the remote consulted.
+  //
+  // A `fail` or a missing verdict overrides the outcome to `failed` and blocks the issue,
+  // from `done` and from `partial` alike: a held-back set that did not pass has not proved
+  // the task, and a set that gave NO verdict has not proved it either — reading silence as
+  // success is exactly the publication this gate exists to prevent. `exitCode` is left as
+  // the container reported it, and there is no relaunch: the container did what it was
+  // asked, and nothing it could do differently is known from here (§3.3 — a spec the agent
+  // cannot see is a result to report, not a thing to retry).
+  //
+  // Publishing then proceeds as for any other failed task: the branch is pushed when the
+  // remote can be reached so the work is reviewable, and no pull request is opened.
+  let heldBack = null;
+  let heldBackNote = '';
+  if (!unearned && scope.ok && (outcome.status === 'done' || outcome.status === 'partial')) {
+    heldBack = await runHeldBack(cfg, { ws, issueId: issue.id, runId: log.runId }, log, tr);
+    // The `heldBack &&` is not defensive about the contract — H1 and H2 settled that this
+    // always resolves to an object — but about where this line sits: inside the task body,
+    // after the container has exited and before the outcome is written. A throw here takes
+    // out the worker and, with it, the run's manifest, which is the one thing a held-back
+    // step must never cost (and the row spread below reads the same value the same way).
+    if (heldBack && (heldBack.result === 'fail' || heldBack.result === 'error')) {
+      // The reason code may travel in the run log — that artifact stays on the host. The
+      // held-back output may not travel even here: run.log is copied into reports and
+      // pasted into chats, and the output names the checks and the files behind them.
+      log.error(tr, `held-back result: ${heldBack.result}`
+        + `${heldBack.reason ? ` (${heldBack.reason})` : ''}`
+        + ` — outcome overridden to failed (it was ${outcome.status}); the branch is still`
+        + ' pushed for review where the remote can be reached, and no PR is opened (§4.4)');
+      outcome = { status: 'failed', beads: 'blocked' };
+      heldBackNote = heldBackNoteFor(log.runId, heldBack.result);
+    }
+  }
+
   // ---- memory out-channel (§3.6): file the agent's proposed notes, host as sole
   // Beads writer. Which outcomes qualify is memory.js's rule, not the runner's —
   // shouldFileMemory() states it once, where a Docker-free test can reach it.
@@ -408,6 +471,9 @@ async function runOneTask(cfg, issue, log, token, gate) {
 
   const notes = attemptNotes(log.runId, outcome, artifacts.status, ws.memoryCount);
   if (unearned) notes.push(`exit ${exec.exitCode} without success evidence: ${unearned}`);
+  // Its own note, so it is one line of the issue's history rather than a clause appended to
+  // the attempt log — and exactly one note mentions the held-back step at all.
+  if (heldBackNote) notes.push(heldBackNote);
   if (!scope.ok) {
     const detail = scope.disallowedPaths.length
       ? `unauthorized paths NOT pushed: ${scope.disallowedPaths.join(', ')}`
@@ -439,6 +505,12 @@ async function runOneTask(cfg, issue, log, token, gate) {
     // own host-side check. Both are evidence only — omitted rather than guessed.
     ...(verifiedCommit ? { verifiedCommit } : {}),
     ...(imageId ? { imageId } : {}),
+    // §4.4: the held-back verdict, exactly as runHeldBack returned it — including the
+    // output tail, which lives here and in the run report and reaches no Beads note. A
+    // task that was never asked (it had already failed) and a task whose remote carries no
+    // held-back set (`absent`) both carry no such key, so a row written before held-back
+    // tests existed and a row for a project that has none read identically.
+    ...(heldBack && heldBack.result !== 'absent' ? { heldBack } : {}),
     ...(v ? {
       verification: {
         acceptance: v.acceptance,

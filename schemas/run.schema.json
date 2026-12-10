@@ -85,6 +85,36 @@
               }
             }
           },
+          "heldBack": {
+            "description": "The held-back set's verdict for this task (DESIGN.md 4.4, change-log row `held-back-tests`), exactly as runner/heldback.js returned it. Optional: absent for a task that was never asked (it had already failed, or the file-scope gate blocked it) and for a task whose remote carries no `refs/pipeline/heldback/<issue-id>`. A 'fail' or an 'error' here is what overrode the outcome to failed; 'pass' means the outcome above stands. This is the only artifact that carries the held-back detail off the run - no Beads note does.",
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["result"],
+            "properties": {
+              "result": {
+                "description": "The verdict. 'pass' and 'fail' are the held-back set's own answers; 'error' is no answer at all, and is never read as either.",
+                "enum": ["pass", "fail", "error"]
+              },
+              "commit": {
+                "description": "The commit the remote advertised under the held-back ref. Present whenever the remote listed the ref.",
+                "pattern": "^[0-9a-f]{40}$"
+              },
+              "testedCommit": {
+                "description": "The task branch's head, the tree the set ran against. Present exactly when the container was asked to run.",
+                "pattern": "^[0-9a-f]{40}$"
+              },
+              "reason": {
+                "description": "Why there is no verdict. Present only with result 'error'.",
+                "enum": ["ref-unreadable", "fetch-failed", "no-tests", "config-unreadable",
+                  "checkout-failed", "container-not-started", "timeout", "internal"]
+              },
+              "output": {
+                "description": "Tail of what the held-back container printed, untrimmed. Absent when it printed nothing.",
+                "type": "string",
+                "maxLength": 1500
+              }
+            }
+          },
           "attemptNotes": {
             "type": "array",
             "items": { "type": "string" }
