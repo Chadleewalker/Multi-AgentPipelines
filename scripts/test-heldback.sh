@@ -55,10 +55,19 @@ fi
 # The count is the guard against a checker that silently stops asserting: a suite whose
 # every check vanished still exits 0.
 CHECKS="$(echo "$OUT" | grep -c '^ok - ')"
-if [ "$CHECKS" -ge 35 ]; then
+if [ "$CHECKS" -ge 130 ]; then
   pass "checker ran $CHECKS checks"
 else
-  fail "checker ran only $CHECKS checks (expected at least 35)"
+  fail "checker ran only $CHECKS checks (expected at least 130)"
+fi
+
+# The time cap's fixtures are the slow ones, so they are the ones a future edit is most
+# tempted to drop — and dropping them costs nothing visible: the total above stays
+# plausible and every remaining check passes. Name the rule instead of trusting the count.
+if echo "$OUT" | grep -q '^ok - U15 .*timeout'; then
+  pass "checker exercised the container time cap, including the timeout result"
+else
+  fail "checker ran no timeout check: the time cap is unproven"
 fi
 
 if [ "$FAIL" -eq 0 ]; then echo "== ALL HELD-BACK CHECKS PASSED =="; else echo "== HELD-BACK CHECKS FAILED =="; fi
