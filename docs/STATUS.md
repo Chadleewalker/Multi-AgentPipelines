@@ -8,6 +8,26 @@ _Last updated: 2026-12-09_
 
 ## Where things stand
 
+**Held-back tests, step one of nine (`repo-gvm`, 2026-12-09):** the design amendment
+(change-log row `held-back-tests`) declared a second, agent-invisible test set run by the
+host, to be **built after** in small tasks; nine are frozen and this is the first
+implemented. `runner/heldback.js` now exports `runHeldBack(cfg, {ws, issueId, runId,
+timeoutMs}, log, traceId)` and returns `absent`, `pass` or `fail` — it asks the remote for
+`refs/pipeline/heldback/<issue-id>` by exact name, exports the branch commit's tree and the
+held-back commit's tests into two sibling folders under the workspace root, reads
+`verifyCommand` from the **fork-point** `pipeline.config.json`, and runs one
+`--network none` container with the four credential variables deleted from its environment.
+**Nothing calls it**, by design: wiring it into the outcome is `repo-6c0`. Four behaviours
+are deliberately `repo-13o`'s and are absent here — a remote that cannot be asked, Docker's
+own exit codes 125/126/127, the time cap (`timeoutMs` is accepted and ignored), and removal
+of the two `heldback-*` folders a call leaves behind. One rule is already in force: a
+remote that could not be asked never yields `absent` and never yields `pass`. Also still
+unbuilt from the sequence: the `--no-local` clone that cannot carry the held-back commit
+(`repo-7sa` — `runner/workspace.js` still clones plainly), the storage tool (`repo-h6w`,
+`repo-nb4`), the endpoint-mode requirement (`repo-ku6`) and the report and PR text
+(`repo-1bm`, `repo-lh4`). The new Docker-free suite is `scripts/test-heldback.sh`; what it
+proves beyond the frozen tests, and the eight mutations run against both, are under
+**Test suites** below.
 
 **Selected reliability ports (`repo-1h0`, review candidate):** the owner chose current
 main as the base. The incoming older branch is preserved, not merged wholesale.
@@ -1748,9 +1768,9 @@ design's central bet, and it is the first day it paid out repeatedly.
 
 ## Test suites
 
-All but twenty-one drive real Docker and share one network, so they must never run
+All but twenty-two drive real Docker and share one network, so they must never run
 concurrently
-(`test-runner-memory.sh`, `test-changelog.sh`, `test-sanitize.sh`,
+(`test-runner-memory.sh`, `test-changelog.sh`, `test-sanitize.sh`, `test-heldback.sh`,
 `test-agent-hooks.sh`, `test-network-names.sh`, `test-proxy-rules.sh`,
 `test-model-endpoint.sh`, `test-lock.sh`,
 `test-sweep-hygiene.sh`, `test-concurrency.sh`, `test-pause-gate.sh`,
@@ -1815,8 +1835,9 @@ editing the sweep. Flags: `--list`, `--only <substr>`, `--skip <substr>`, `--fai
 | `scripts/test-workspace-cleanup.sh` | runner clone cleanup on setup failure, task completion, and error; explicit keep behavior; PR verifier task and fork-point worktree cleanup |
 | `scripts/test-workspace-no-local.sh` | a task workspace never contains the held-back commit (change-log row `held-back-tests`) — against a plain-folder-path remote holding a commit under `refs/pipeline/heldback/<id>`, the commit and its test blob absent while a default clone of the same remote still carries both, no `refs/pipeline/` ref and no borrowed alternate object store, and preparation otherwise unchanged (returned fields, the tag, forced LF under a hostile global `autocrlf`, `.run/issue.md`, the `.run/` exclusion, the `-r2` suffix) |
 | `scripts/test-uninstall-write-protection.sh` | retired host-hook removal preserves unrelated settings, backs up the exact before bytes, refuses ambiguous layouts and drift, and supports recovery |
+| `scripts/test-heldback.sh` | the host-side held-back runner (change-log row `held-back-tests`) — an exactly-matched ref against its near misses, a blob-level export that survives a tree demanding CRLF, the held-back prefix stripped with the neighbouring id excluded, the fork point's `verifyCommand`, both streams in one untrimmed 1500-character tail, the four credentials deleted from Docker's environment, and the task workspace unchanged |
 
-**`scripts/test-runner-memory.sh` is one of the twenty-one suites that need no Docker**
+**`scripts/test-runner-memory.sh` is one of the twenty-two suites that need no Docker**
 (repo-dhp): it
 drives both §3.6 memory channels plus the `shouldFileMemory` outcome gate through the
 `PIPELINE_BD_CMD` seam, so it runs anywhere — including inside a task container, where
@@ -2092,6 +2113,41 @@ is CRLF-safe by construction — a commit-to-commit `git diff` for committed cha
 blob, immune to autocrlf) unioned with `git status --porcelain` for the rest (which compares
 through git's own eol filters), never a worktree `git diff` that reports every file on a
 CRLF checkout (§3.6 CRLF rule).
+
+**`scripts/test-heldback.sh` is the newest Docker-free suite** (change-log row
+`held-back-tests`, task `repo-gvm`): it covers `runner/heldback.js`, the host step that runs
+a task's held-back set against the branch the container produced (§3.1, §4.4). It needs node
+and git only — every case builds throwaway repositories under the OS temp directory and
+replaces Docker with a recording stub through `PIPELINE_DOCKER_CMD`, so it touches neither
+this repo's tree nor its `workspaces/` and `runs/` trees, and it runs inside a task
+container. **`runner/heldback.js` is deliberately unreachable from the runner** so far: the
+module handles `absent`, `pass` and `fail`, and nothing calls it. Four things belong to the
+next task and are not built — what a remote that cannot be asked finally resolves to,
+Docker's own exit codes 125/126/127 (kept out of `fail` here so the distinction cannot be
+lost in the meantime), the time cap (`timeoutMs` is accepted and ignored), and removal of
+the two `heldback-*` folders a call leaves under the workspace root. One rule is already in
+force: a remote that could not be asked never yields `absent` and never yields `pass`,
+because reading silence as "there is no held-back set" would publish a green that no
+held-back test ever ran.
+
+Where the suite goes past the frozen `tests/acceptance/repo-gvm/`, on purpose, because that
+directory is an artifact of a finished task and is never re-run: an in-tree
+`.gitattributes` demanding `eol=crlf` **on top of** a global `core.autocrlf=true` — the
+frozen fixture has only the global setting, which a checkout-based export survives on a
+Linux host, so this is the one fixture that separates reading the blobs from checking the
+tree out; an executable file, a committed path with a space in it and a nested held-back
+directory, none of which the frozen suite's two flat ASCII files can see; a task workspace
+carrying its **own** `refs/pipeline/heldback/<id>` at a different commit, which is the half
+of "ask the remote, never the clone" that a `git -C <ws.dir> ls-remote` implementation
+passes; and the near-miss ref names asked of the matcher directly, so a prefix or pattern
+match is caught at the line that makes the mistake. Eight one-line mutations on a copy of
+the module were each run against both suites before shipping: a prefix-matched ref, a
+line-ending conversion in the export, `ls-remote` aimed at the clone, the prefix without its
+trailing slash, the branch's own `verifyCommand`, `HEAD` instead of the task branch, the
+credentials left in Docker's environment, and a trimmed output tail. Seven reddened the unit
+suite immediately; the eighth (`HEAD` for the branch) was caught only by the frozen suite
+until the unit fixture was given a HEAD on a different branch, which is the whole argument
+for mutating rather than reading.
 
 **A full sweep ran** after the five dogfood/queue PRs merged to `main`: all 18
 suites green, including `e2e.sh` (32 assertions, real PR opened and cleaned up). Two were
