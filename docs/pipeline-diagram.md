@@ -125,9 +125,11 @@ flowchart LR
     A["1 · Claim<br/>status → in progress"]
     C["2 · Collect<br/>exit code + status.json"]
     SC{"2b · File-scope gate<br/>fork-point diff vs allowed list"}
+    HB{"2c · Held-back tests<br/>host-run set the agent never saw"}
     D["3 · Finish<br/>append notes,<br/>then close or block"]
     R["Refused — never launched<br/>paused row, issue untouched"]
     SB["Blocked — nothing pushed, no PR<br/>local branch kept as evidence"]
+    HF["Overridden — failed/blocked<br/>branch still pushed, no PR"]
     Q[("Task list")]
   end
   subgraph CONT["Container — no queue access"]
@@ -142,8 +144,11 @@ flowchart LR
   C -->|"exit 20 — park the run"| G
   G -->|"window reopened — relaunch"| B
   C --> SC
-  SC -->|"in scope"| D
+  SC -->|"in scope"| HB
   SC -->|"out of scope"| SB
+  HB -->|"absent · pass · not asked"| D
+  HB -->|"fail · no verdict"| HF
+  HF --> D
   SB --> D
   A -.->|"write"| Q
   D -.->|"write"| Q
@@ -166,10 +171,35 @@ malformed, duplicate, or naming a path outside the tree) is blocked up front, so
 window is spent reaching a verdict knowable in advance. Step 2b checks the *diff* after the
 container exits: only the exact listed paths may differ from the **host-pinned fork commit**
 (committed, uncommitted, untracked, deleted, or renamed — and a git error fails closed, never
-reads as "nothing changed"). An out-of-scope branch is the one host outcome override — forced
-to `failed`/blocked, **pushed nowhere**, its local commits kept for review and its offending
-paths named in the report. The list is honoured only inside the issue's `Constraints` section:
-a design reference that happens to name a file is not permission to edit it.
+reads as "nothing changed"). An out-of-scope branch is one of the host's two outcome
+overrides — forced to `failed`/blocked, **pushed nowhere**, its local commits kept for review
+and its offending paths named in the report. The list is honoured only inside the issue's
+`Constraints` section: a design reference that happens to name a file is not permission to
+edit it.
+
+Step 2c is the **held-back set, run by the host** (§3.1, §4.4 — change-log row
+`held-back-tests`), and it is the second outcome override. It is asked exactly once, and
+only of a task that has otherwise earned its success: the outcome is `done` or `partial`,
+the success evidence is complete, and 2b passed. Anything that has already failed on its own
+terms is never asked, so a `stuck` task does not even have the remote consulted. The set
+lives on the target repo under `refs/pipeline/heldback/<issue-id>`, never enters the task
+workspace (change-log row `repo-7sa`) and runs in a second `--network none` container after
+the first has exited — so the agent can neither read the tests it is judged by nor edit
+them. A `fail` **or a missing verdict** turns `done` and `partial` alike into
+`failed`/blocked: a set that did not pass has not proved the task, and a set that gave no
+answer has not proved it either, so silence is never read as success. Unlike 2b this
+override still **publishes** — the branch is pushed where the remote can be reached, exactly
+as for any other failed task, and no PR is opened. The container's `exitCode` is left as it
+reported it and there is no relaunch: the container did what it was asked, and nothing it
+could do differently is knowable from the spec it was given (§3.3).
+
+What the override records is split on purpose. The verdict object — the reason code, the two
+commits and the output tail — goes on the manifest row as `heldBack` and into the run report,
+which stay on the host. The Beads issue gets **one fixed sentence** and nothing else, saying
+the outcome was overridden and that the detail is in the report. The held-back set is the
+half of the specification the agent is not allowed to read, and the issue is the one artifact
+a future attempt's container is handed: a diagnosis recorded there would hand the next
+attempt the answers it is being tested on.
 
 The claim in step 1 is what stops a task being picked twice, and it is why a crashed run
 leaves issues stranded `in progress` — the next run's preflight sweeps those back to
@@ -327,17 +357,24 @@ the closed-network policy does not permit.
 | Internal error | 30 | failed | blocked | if commits exist | no |
 | Wall-clock kill | — | failed | blocked | if commits exist | no |
 | Out-of-scope branch (file-scope gate) | — | failed | blocked | **no — kept local as evidence** | no |
+| Held-back tests fail, or give no verdict (host step, §4.4) | 0 → overridden | failed | blocked | yes, WIP | no |
 
 The table is unchanged by the run-level park, deliberately — parking is *scheduling*, never
 *judgment*. A task the fired pause cap refused adds no outcome: it reports the existing
 `paused` status, and the only difference from the row above is that it never launched, so
 Beads is untouched and its issue stays `open` rather than in progress (§4.7).
 
-The last row is the **one place the host overrides the container's outcome** (§4.5): the
-task may have exited `0`, but if the branch changed paths outside its allowed list the host
-forces `failed`/blocked and withholds the push entirely — the sole exception to "push WIP on
-failure", because the unauthorized bytes must not reach the remote while the local branch is
-kept for review.
+The last two rows are the **two places the host overrides the container's outcome**, and
+they differ on exactly one cell. The file-scope gate (§4.5): the task may have exited `0`,
+but if the branch changed paths outside its allowed list the host forces `failed`/blocked
+and withholds the push entirely — the sole exception to "push WIP on failure", because the
+unauthorized bytes must not reach the remote while the local branch is kept for review. The
+held-back set (§4.4, change-log row `held-back-tests`): a `fail` or a missing verdict forces
+the same `failed`/blocked from `done` and from `partial` alike, but the branch **is** pushed,
+exactly as for any other failed task — nothing is wrong with the bytes, only with what a test
+set the agent never saw made of them, so the work stays reviewable. Neither override touches
+the container's `exitCode`, which the row still reports as the container gave it, and the
+held-back step causes no relaunch.
 
 `blocked` is what takes failed work out of the ready queue: it needs a human decision
 in review, so the loop can never re-pick it. **No advisor verdict appears in this table** —

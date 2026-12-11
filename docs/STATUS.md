@@ -8,6 +8,49 @@ _Last updated: 2026-12-10_
 
 ## Where things stand
 
+**Held-back tests, step three of nine (`repo-6c0`, 2026-12-10):** the two steps below built
+`runHeldBack` and left it **unreachable from the runner**; it is wired in now, and the
+held-back result decides the outcome. `runOneTask` calls it once per task, after the final
+file-scope gate and before publishing, and **only** when all three hold: the outcome is
+`done` or `partial`, `missingSuccessEvidence` returned nothing, and the gate passed. In every
+other case the remote is not asked, Docker is asked to `run` nothing and the manifest row has
+no `heldBack` key — a `stuck` task never even has the remote consulted, which is what makes
+"it is asked only of a task that has otherwise earned its success" observable rather than a
+claim. `absent` and `pass` leave the outcome exactly as it was; `fail` and `error` force
+`failed`/blocked from `done` and from `partial` alike, keep `exitCode` as the container
+reported it, drop `verifiedCommit`, and relaunch nothing. **It is the second host-side
+outcome override and the only one that still publishes**: the branch is pushed where the
+remote can be reached and no PR is opened, so the work stays reviewable — unlike the
+file-scope gate, where the bytes themselves are the problem.
+
+What the override records is **split, deliberately**. The verdict object goes on the manifest
+row as `heldBack`, exactly as `runHeldBack` returned it — reason code, both commits, and the
+untrimmed output tail — and `schemas/run.schema.json` now declares it as an optional key of a
+task row (closed, `required: ["result"]`, five properties). The Beads issue gets **one fixed
+sentence** and nothing else, its own `bd note` and one entry of `attemptNotes`: *HELD-BACK
+TESTS FAILED* or *HELD-BACK TESTS GAVE NO VERDICT*, then that the outcome was overridden and
+that the detail is in `runs/<runId>/report.md`. The reason code, the output and the held-back
+files' names and contents reach **no** `bd` call and no attempt note. That is §4.4's rule,
+not tidiness: the held-back set is the half of the specification the agent is not allowed to
+read, and the issue is the one artifact a future attempt's container is handed, so a
+diagnosis recorded there would hand the next attempt the answers it is being tested on. The
+run log is the host's own artifact and carries one error-level line — `held-back result:
+fail`/`error`, the reason code, and `outcome overridden to failed` — but never the output,
+because run.log gets copied into reports and pasted into chats.
+
+One behaviour changed for tasks with **no** held-back tests, and it is worth knowing before
+the next real run: if the remote cannot be asked at that point, the task now ends
+`failed`/`blocked` with reason `ref-unreadable`, where before it ended `done` with its branch
+unpushed. Silence from the remote is not evidence of absence. Still unbuilt from the
+sequence: the report and PR text (`repo-1bm`, `repo-lh4`) — so until the first of those
+merges the fixed sentence points at a report section that does not exist yet, and in that
+interval the detail is in `runs/<runId>/run.json` (`heldBack.output` on the task's row) and
+the override is in the run log. Also still unbuilt: the storage tool (`repo-h6w`, `repo-nb4`)
+and the endpoint-mode requirement (`repo-ku6`). The frozen suite is
+`tests/acceptance/repo-6c0/` (187 checks across two files, driving the real `runOneTask` with
+the real `runner/heldback.js` against a throwaway bare remote); it adds no
+`scripts/test-*.sh`, so the Docker-free count is unchanged.
+
 **Held-back tests, step two of nine (`repo-13o`, 2026-12-10):** `runHeldBack` now **always
 resolves** — it never throws when called and its promise never rejects — and everything that
 is not a verdict is `{ result: 'error', reason }` with one of eight fixed codes:
@@ -24,8 +67,9 @@ as the `run`, is waited for, and the result is `timeout` whatever the killed pro
 reports. Both `heldback-*` folders are removed before the promise resolves, whatever the
 result, and `ws.dir` is left exactly as it was; a removal that fails is a `log.error` and
 nothing more. `absent`, `pass`, `fail`, the Docker arguments and the invocation rules are
-unchanged — `tests/acceptance/repo-gvm/` still passes in full, 68 checks. **Nothing calls it
-yet**, still by design: wiring it into the outcome is `repo-6c0`. The unit suite grew from 52
+unchanged — `tests/acceptance/repo-gvm/` still passes in full, 68 checks. **Nothing called it
+at this point**, still by design; `repo-6c0` has since wired it into the outcome — see the
+entry above. The unit suite grew from 52
 to 140 checks; what its new fixtures separate, and the mutations run against them, are under
 **Test suites** below.
 
@@ -38,7 +82,7 @@ timeoutMs}, log, traceId)` and returns `absent`, `pass` or `fail` — it asks th
 held-back commit's tests into two sibling folders under the workspace root, reads
 `verifyCommand` from the **fork-point** `pipeline.config.json`, and runs one
 `--network none` container with the four credential variables deleted from its environment.
-**Nothing calls it**, by design: wiring it into the outcome is `repo-6c0`. Four behaviours
+**Nothing called it**, by design; `repo-6c0` has since wired it into the outcome. Four behaviours
 were deliberately `repo-13o`'s and were absent at this point — a remote that cannot be
 asked, Docker's own exit codes 125/126/127, the time cap (`timeoutMs` was accepted and
 ignored), and removal of the two `heldback-*` folders a call leaves behind; **all four are
@@ -2143,10 +2187,12 @@ a task's held-back set against the branch the container produced (§3.1, §4.4).
 and git only — every case builds throwaway repositories under the OS temp directory and
 replaces Docker with a recording stub through `PIPELINE_DOCKER_CMD`, so it touches neither
 this repo's tree nor its `workspaces/` and `runs/` trees, and it runs inside a task
-container. **`runner/heldback.js` is deliberately unreachable from the runner** so far:
-`repo-gvm` built `absent`, `pass` and `fail`, `repo-13o` built the eight no-verdict reason
-codes, the time cap and the cleanup, and nothing calls any of it — wiring it into the
-outcome is `repo-6c0`. The rule that was in force from the first step is the one worth
+container. `runner/heldback.js` was **deliberately unreachable from the runner** for its
+first two steps: `repo-gvm` built `absent`, `pass` and `fail`, `repo-13o` built the eight
+no-verdict reason codes, the time cap and the cleanup, and nothing called any of it.
+`repo-6c0` wired it in — `runOneTask` is now its one caller and the frozen
+`tests/acceptance/repo-6c0/` covers the wiring, so this suite is still the only coverage of
+the module's own behaviour. The rule that was in force from the first step is the one worth
 restating: a remote that could not be asked never yields `absent` and never yields `pass`,
 because reading silence as "there is no held-back set" would publish a green that no
 held-back test ever ran. Docker's own exit codes 125/126/127 are the same argument one
