@@ -175,6 +175,89 @@ writeReport(process.argv[2], manifest);
 cmp -s "$TMP/first.md" "$REP" && pass "report regeneration is byte-identical" || fail "report not idempotent"
 cmp -s "$TMP/first.json" "$MAN" && pass "manifest regeneration is byte-identical" || fail "manifest not idempotent"
 
+# 6a. Held-back results reach the report (4.4; change-log row `held-back-tests`). Its own
+# manifest, deliberately: the fixture above is enumerated by three expectations at once — the
+# exact ORDER string, the exact MORDER string and the "6 task(s)" count — so a row added to it
+# cannot be added without editing all three (repo-4d8). renderReport is pure, so a second
+# manifest costs nothing and keeps those three honest about the fixture they describe.
+#
+# What is pinned is PLACEMENT and REVERSIBILITY, not presence: the pass line directly after the
+# regression line, the fail and error blocks directly under the evidence and above every later
+# block, and — the half that discriminates — that deleting exactly the added lines gives back
+# the report rendered from the same rows with no heldBack key at all. A report that merely
+# mentions a held-back result somewhere passes a presence check and fails these.
+node -e '
+const { renderReport } = require(process.argv[1] + "/runner/report");
+const DASH = "—";
+const PASS_LINE = "- Held-back tests: **pass**";
+const FAIL_LINE = "**Held-back tests failed " + DASH + " outcome overridden, no pull request**";
+const errLine = (r) => "**Held-back tests gave no verdict (" + r + ") " + DASH + " outcome overridden, no pull request**";
+const SHA = "1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d";
+const head = { runId: "hb-synth", startedAt: "2026-07-25T20:00:00Z", finishedAt: "2026-07-25T21:00:00Z" };
+const rows = [
+  { issueId: "h-pass", outcome: "done", attemptNotes: ["n"],
+    verification: { acceptance: "pass", regressions: "pass", evidence: "EV-PASS" },
+    heldBack: { result: "pass", commit: SHA, testedCommit: SHA } },
+  { issueId: "h-fail", outcome: "failed", attemptNotes: ["n"], stuckState: "ST-FAIL",
+    verification: { acceptance: "pass", regressions: "absent" },
+    heldBack: { result: "fail", commit: SHA, testedCommit: SHA, output: "\n  OUT-FAIL\n\n" } },
+  { issueId: "h-err", outcome: "failed", attemptNotes: ["n"], error: "ER-ERR",
+    verification: { acceptance: "pass", regressions: "fail", evidence: "EV-ERR" },
+    heldBack: { result: "error", reason: "timeout", output: "OUT-ERR" } },
+  { issueId: "h-bare", outcome: "failed", attemptNotes: ["n"],
+    verification: { acceptance: "pass", regressions: "pass" }, heldBack: { result: "error", reason: "no-tests" } },
+  { issueId: "h-none", outcome: "done", attemptNotes: ["n"],
+    verification: { acceptance: "pass", regressions: "pass", evidence: "EV-NONE" } },
+];
+const strip = JSON.parse(JSON.stringify(rows)).map((t) => { delete t.heldBack; return t; });
+const text = renderReport({ ...head, tasks: rows });
+const base = renderReport({ ...head, tasks: strip });
+const L = text.split("\n");
+const fail = (m) => { console.log("FAIL  " + m); process.exitCode = 1; };
+const ok = (m) => console.log("PASS  " + m);
+const seq = (lines, want) => {
+  let n = 0;
+  for (let i = 0; i + want.length <= lines.length; i += 1) {
+    if (want.every((w, j) => lines[i + j] === w)) n += 1;
+  }
+  return n;
+};
+// A pass is one line beside the other verdicts, above the evidence block.
+if (seq(L, ["- Regressions: **pass**", PASS_LINE, "", "```", "EV-PASS"]) === 1
+  && L.filter((l) => l === PASS_LINE).length === 1) ok("report draws a held-back pass after the regression line");
+else fail("held-back pass line missing or misplaced");
+// A fail is its own block, under the evidence and above the later blocks the row has.
+if (seq(L, ["- Regressions: **absent**", "", FAIL_LINE, "", "```", "OUT-FAIL", "```", "", "**Stuck state**"]) === 1)
+  ok("report draws a held-back failure above the stuck state, with its output trimmed");
+else fail("held-back failure block missing, misplaced or untrimmed");
+// An error names its reason code, verbatim.
+if (seq(L, ["EV-ERR", "```", "", errLine("timeout"), "", "```", "OUT-ERR", "```", "", "**Attempt notes**"]) === 1)
+  ok("report draws a no-verdict result with its reason code above the attempt notes");
+else fail("held-back error block missing, misplaced or missing its reason");
+// No output, no fenced block: an empty fence would read as an empty answer rather than none.
+if (seq(L, [errLine("no-tests"), "", "**Attempt notes**"]) === 1) ok("a result with no output draws no fenced block");
+else fail("a result with no output drew a block anyway");
+// Reversibility: 1 + 8 + 6 + 2 added lines, and nothing else moved.
+const cut = L.slice();
+for (const [first, n] of [[PASS_LINE, 1], [FAIL_LINE, 6], [errLine("timeout"), 6], [errLine("no-tests"), 2]]) {
+  const at = cut.indexOf(first);
+  if (at >= 0) cut.splice(at, n);
+}
+if (cut.join("\n") === base) ok("removing exactly the held-back lines gives back the report without them");
+else fail("held-back lines are not an insertion: the rest of the report moved");
+// A row with no held-back set says nothing about one, in any letter case.
+const start = L.findIndex((l) => l.startsWith("## h-none " + DASH + " "));
+let end = start + 1;
+while (end < L.length && !L[end].startsWith("## ") && L[end] !== "---") end += 1;
+if (start >= 0 && !L.slice(start, end).some((l) => /held-back/i.test(l))
+  && L.filter((l) => /held-back/i.test(l)).length === 4) ok("a row with no held-back set gains no held-back text");
+else fail("held-back text reached a row that has no held-back result");
+// Pure, and it does not eat its own input.
+if (renderReport({ ...head, tasks: rows }) === text && JSON.stringify(rows[1].heldBack.output) === JSON.stringify("\n  OUT-FAIL\n\n"))
+  ok("renderReport is pure and leaves the manifest it was given unchanged");
+else fail("renderReport is not pure, or it mutated the manifest");
+' "$ROOT" || FAIL=1
+
 # 7. Generated-not-edited marker, and no LLM involved.
 grep -q "never edit by hand" "$REP" && pass "report marked generated" || fail "generated marker missing"
 grep -q "claude" "$ROOT/runner/report.js" && fail "report generator invokes an LLM" || pass "report is deterministic scaffolding"

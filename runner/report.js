@@ -44,6 +44,12 @@ const LABEL = {
   paused: 'PAUSED — usage window did not reopen',
 };
 
+// §4.4: the two fixed held-back lines. The dash is an em dash, matching every other
+// dash-joined line this file writes, and the wording is fixed so a reviewer sweeping a
+// batch of reports can grep for it.
+const HELD_BACK_PASS = '- Held-back tests: **pass**';
+const HELD_BACK_FAIL = '**Held-back tests failed — outcome overridden, no pull request**';
+
 function renderReport(manifest) {
   const L = [];
   const counts = {};
@@ -133,6 +139,14 @@ function renderReport(manifest) {
       // §4.4 (repo-cl9): the required build gate's verdict, shown only when one ran.
       if (t.verification.build) L.push(`- Build: **${t.verification.build}**`);
       L.push(`- Regressions: **${t.verification.regressions || 'n/a'}**`);
+      // §4.4 (change-log row `held-back-tests`): a held-back set that PASSED is one line
+      // beside the other verdicts, because that is all it is — the outcome above is the
+      // outcome, and the pull request was opened. It sits directly after the regression
+      // line and above the evidence block, so the three gates read as one list. A pass on a
+      // row with no `verification` object has no regression line to follow and is therefore
+      // not drawn at all: the held-back verdict is evidence about verification, and a row
+      // that collected none has nowhere to say so.
+      if (t.heldBack && t.heldBack.result === 'pass') L.push(HELD_BACK_PASS);
       if (t.verification.evidence) {
         L.push('');
         L.push('```');
@@ -150,6 +164,31 @@ function renderReport(manifest) {
       L.push('- _(no verifier evidence collected)_');
     }
     L.push('');
+
+    // §4.4 (change-log row `held-back-tests`): a held-back set that FAILED, or that gave no
+    // verdict at all, is not one verdict among three — it overrode the outcome and withheld
+    // the pull request, so it is stated as its own block directly under the evidence and
+    // above every later block a section can have (stuck state, a file-scope block, the
+    // attempt notes, an error). The reason code and the output tail live here and in the
+    // manifest row, and in no Beads note: a future attempt's container is handed the issue,
+    // and a held-back test's whole point is that the container never sees it (§4.4).
+    //
+    // The output is drawn exactly like the evidence block above it — the same fence, the
+    // same `String(x).trim()` — which is also why neither escapes a line of three backticks
+    // inside the text. A viewer may end the block early there; the file still holds all of it.
+    if (t.heldBack && (t.heldBack.result === 'fail' || t.heldBack.result === 'error')) {
+      L.push(t.heldBack.result === 'fail'
+        ? HELD_BACK_FAIL
+        : `**Held-back tests gave no verdict (${t.heldBack.reason}) — outcome overridden, no pull request**`);
+      L.push('');
+      const out = typeof t.heldBack.output === 'string' ? String(t.heldBack.output).trim() : '';
+      if (out !== '') {
+        L.push('```');
+        L.push(out);
+        L.push('```');
+        L.push('');
+      }
+    }
 
     if (t.stuckState) {
       L.push('**Stuck state**');

@@ -4,9 +4,44 @@ Where the build actually is. Update this when something changes — it is the fi
 session reads to pick up the thread, and unlike a machine-local memory folder it travels
 with the repo.
 
-_Last updated: 2026-12-10_
+_Last updated: 2026-12-14_
 
 ## Where things stand
+
+**Held-back tests, step five of nine (`repo-lh4`, 2026-12-14):** the held-back verdict is now
+**visible in the two artifacts a human opens**, so the fixed Beads sentence written by the step
+below finally points at something. In the **run report** (`renderReport`), inside the task's own
+section: a `pass` is the single line `- Held-back tests: **pass**` directly after that row's
+`- Regressions:` line, because that is all a pass is — one verdict beside the other two, with
+the outcome above it unchanged and the pull request opened. A `fail` or an `error` is its own
+block directly under the evidence and above every later block a section can have (stuck state,
+file-scope block, attempt notes, error): `**Held-back tests failed — outcome overridden, no pull
+request**`, or the same with `gave no verdict (<reason>)`, then the output tail in a fence when
+there is one. In the **pull-request body** (`buildPrBody`), only a `pass` appears, and only as
+that one line after `- Regression suite:` — a `fail` or an `error` overrode the outcome, so
+there is no body for them to appear in, and the reason code and the output stay on the host
+where §4.4 put them. `runOneTask` hands `publish` the result it already had; that is its whole
+diff. A row with no `heldBack` key renders **byte-identically** to before, which is what the
+guard half of the frozen suite pins against literals of today's output.
+
+Two things about the output block are deliberate and will look like oversights. It is trimmed
+with `String(output).trim()` and otherwise inserted **unchanged** — indentation, interior blank
+lines, trailing spaces and tabs all survive — because it is drawn exactly like the verification
+evidence block above it, from the same code shape. And **nothing is escaped**: a line of three
+backticks inside the output appears as it is, so a Markdown viewer may end the block early
+there. The text is still complete in the file, and the existing evidence block has behaved this
+way all along; the frozen suite pins it so the two blocks cannot drift apart.
+
+The frozen suite is `tests/acceptance/repo-lh4/` (90 checks across three files; the third drives
+the real `runOneTask` to a forge stand-in and compares `PR_BODY` against the body file). It adds
+no `scripts/test-*.sh`, so the Docker-free count is unchanged — but the re-runnable halves were
+extended rather than left frozen (repo-dhp's lesson): `scripts/test-report.sh` gained a
+seventh section on its own synthetic manifest, and `tests/unit/pr-body.test.js` a held-back
+section. Both were proven **red without the work**: dropping the pass line, moving it below the
+evidence block, dropping the trim, drawing an empty fence for an absent output, dropping the
+reason code, and each of the two pass-through links in turn — eight mutations, every one caught.
+Still unbuilt from the sequence: the skipped-task block (`repo-1bm`), the storage tool
+(`repo-h6w`, `repo-nb4`) and the endpoint-mode requirement (`repo-ku6`).
 
 **Held-back tests, step three of nine (`repo-6c0`, 2026-12-10):** the two steps below built
 `runHeldBack` and left it **unreachable from the runner**; it is wired in now, and the
@@ -41,12 +76,12 @@ because run.log gets copied into reports and pasted into chats.
 One behaviour changed for tasks with **no** held-back tests, and it is worth knowing before
 the next real run: if the remote cannot be asked at that point, the task now ends
 `failed`/`blocked` with reason `ref-unreadable`, where before it ended `done` with its branch
-unpushed. Silence from the remote is not evidence of absence. Still unbuilt from the
-sequence: the report and PR text (`repo-1bm`, `repo-lh4`) — so until the first of those
-merges the fixed sentence points at a report section that does not exist yet, and in that
-interval the detail is in `runs/<runId>/run.json` (`heldBack.output` on the task's row) and
-the override is in the run log. Also still unbuilt: the storage tool (`repo-h6w`, `repo-nb4`)
-and the endpoint-mode requirement (`repo-ku6`). The frozen suite is
+unpushed. Silence from the remote is not evidence of absence. The report and PR text the
+fixed sentence points at were unbuilt when this step shipped and are built now (`repo-lh4`,
+above); for the interval between the two, the detail of an override is in
+`runs/<runId>/run.json` (`heldBack.output` on the task's row) and the override itself is in
+the run log. Still unbuilt: the skipped-task block (`repo-1bm`), the storage tool
+(`repo-h6w`, `repo-nb4`) and the endpoint-mode requirement (`repo-ku6`). The frozen suite is
 `tests/acceptance/repo-6c0/` (187 checks across two files, driving the real `runOneTask` with
 the real `runner/heldback.js` against a throwaway bare remote); it adds no
 `scripts/test-*.sh`, so the Docker-free count is unchanged.
