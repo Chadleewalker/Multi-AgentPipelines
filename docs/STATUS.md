@@ -4,7 +4,7 @@ Where the build actually is. Update this when something changes — it is the fi
 session reads to pick up the thread, and unlike a machine-local memory folder it travels
 with the repo.
 
-_Last updated: 2026-12-10_
+_Last updated: 2026-12-14_
 
 ## Where things stand
 
@@ -41,12 +41,15 @@ because run.log gets copied into reports and pasted into chats.
 One behaviour changed for tasks with **no** held-back tests, and it is worth knowing before
 the next real run: if the remote cannot be asked at that point, the task now ends
 `failed`/`blocked` with reason `ref-unreadable`, where before it ended `done` with its branch
-unpushed. Silence from the remote is not evidence of absence. Still unbuilt from the
-sequence: the report and PR text (`repo-1bm`, `repo-lh4`) — so until the first of those
-merges the fixed sentence points at a report section that does not exist yet, and in that
-interval the detail is in `runs/<runId>/run.json` (`heldBack.output` on the task's row) and
-the override is in the run log. Also still unbuilt: the storage tool (`repo-h6w`, `repo-nb4`)
-and the endpoint-mode requirement (`repo-ku6`). The frozen suite is
+unpushed. Silence from the remote is not evidence of absence. The report section and the PR
+line that surface a task's held-back result now exist (`repo-lh4`): `renderReport` draws the
+pass line after the regression line and the fail/error block after the verification-evidence
+block, and `buildPrBody` adds `- Held-back tests: **pass**` after the regression line. Still
+unbuilt from the sequence: the skipped-task block (`repo-1bm`). Also still unbuilt: the storage
+tool (`repo-h6w`, `repo-nb4`) and the endpoint-mode requirement (`repo-ku6`). In the interval
+before `repo-1bm` merges, skipped tasks are not yet listed; the held-back detail is otherwise
+in `runs/<runId>/run.json` (`heldBack.output` on the task's row) and the override is in the
+run log. The frozen suite is
 `tests/acceptance/repo-6c0/` (187 checks across two files, driving the real `runOneTask` with
 the real `runner/heldback.js` against a throwaway bare remote); it adds no
 `scripts/test-*.sh`, so the Docker-free count is unchanged.
@@ -91,8 +94,9 @@ asked never yields `absent` and never yields `pass`. The `--no-local` clone that
 carry the held-back commit has since landed too (`repo-7sa`, merged — this paragraph said
 `runner/workspace.js` still clones plainly, and it no longer does). Also still
 unbuilt from the sequence: the storage tool (`repo-h6w`,
-`repo-nb4`), the endpoint-mode requirement (`repo-ku6`) and the report and PR text
-(`repo-1bm`, `repo-lh4`). The new Docker-free suite is `scripts/test-heldback.sh`; what it
+`repo-nb4`), the endpoint-mode requirement (`repo-ku6`) and the skipped-task block
+(`repo-1bm`); the report and PR text for a task's held-back result shipped in `repo-lh4`.
+The new Docker-free suite is `scripts/test-heldback.sh`; what it
 proves beyond the frozen tests, and the eight mutations run against both, are under
 **Test suites** below.
 
