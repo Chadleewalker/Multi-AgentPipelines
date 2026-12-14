@@ -280,6 +280,73 @@ try { gotCtl = JSON.parse(fs.readFileSync(received, 'utf8')); } catch { gotCtl =
 check('endpoint: openPr with no endpoint passes the body through byte-identical',
   Boolean(gotCtl) && gotCtl.file === epBody && gotCtl.envBody === epBody);
 
+// ---- the held-back pass line (§4.4, change-log row `held-back-tests`) ---------------------
+// The pass line is one line beside the other verdicts, so "the body says pass somewhere" is
+// satisfied by an implementation that puts it anywhere at all. What is pinned here instead:
+// its PLACE (directly after the regression line, which is where a reader reads the three
+// gates as one list), and — the half that actually discriminates — that removing that ONE
+// line gives back the current body byte for byte, so a second copy, a moved line or a
+// reworded neighbour is red rather than green.
+//
+// The negative cases are the reason this lives in a re-runnable suite at all. A `fail` or an
+// `error` never reaches a PR body on today's code, because the outcome was overridden to
+// `failed` and publish() opens no request — so a held-back block drawn for them would be
+// invisible to every behavioural test of a real run, and would publish the reason code and
+// the output tail, which §4.4 keeps on the host. The paired pass control above each negative
+// is what makes "the body is unchanged" mean more than "nothing reads the key".
+const HB_PASS_LINE = '- Held-back tests: **pass**';
+const hbPass = buildPrBody({ ...bodyArgs, heldBack: { result: 'pass' } });
+const hbLines = hbPass.split('\n');
+const hbAt = hbLines.indexOf(HB_PASS_LINE);
+const regAt = hbLines.findIndex((l) => l.startsWith('- Regression suite:'));
+check('held-back: a pass adds the line exactly once and nothing else matching held-back',
+  hbLines.filter((l) => l === HB_PASS_LINE).length === 1
+  && hbLines.filter((l) => /held-back/i.test(l)).length === 1);
+check('held-back: the pass line sits directly after the one regression line',
+  hbAt > 0 && regAt >= 0 && regAt === hbAt - 1
+  && hbLines.filter((l) => l.startsWith('- Regression suite:')).length === 1);
+check('held-back: removing that one line gives back the current body byte for byte',
+  hbAt >= 0 && [...hbLines.slice(0, hbAt), ...hbLines.slice(hbAt + 1)].join('\n') === plain);
+check('held-back: a pass carrying the commits H3 records adds the same line and neither SHA',
+  buildPrBody({ ...bodyArgs, heldBack: { result: 'pass', commit: 'a'.repeat(40), testedCommit: 'b'.repeat(40) } })
+  === hbPass && !hbPass.includes('a'.repeat(40)));
+for (const [label, hb] of [
+  ['absent', undefined],
+  ['null', null],
+  ['a result this body never shows (fail, with an output tail)',
+    { result: 'fail', commit: 'a'.repeat(40), testedCommit: 'b'.repeat(40), output: 'HB-UNIT-OUT' }],
+  ['a result this body never shows (error, with a reason and an output tail)',
+    { result: 'error', reason: 'hb-unit-reason', output: 'HB-UNIT-OUT' }],
+  ['a verdict of absent — the project has no held-back set', { result: 'absent' }],
+]) {
+  const got = buildPrBody({ ...bodyArgs, heldBack: hb });
+  check(`held-back: ${label} gives exactly the current body, with no held-back text, reason or output`,
+    got === plain && !/held-back/i.test(got) && !got.includes('HB-UNIT-OUT') && !got.includes('hb-unit-reason'));
+}
+// A row with no verifier evidence has no regression line for the pass line to follow, so it
+// gets none — the held-back verdict is evidence ABOUT verification, and this row collected
+// none. The control beside it is the same input WITH evidence, which does get the line.
+const noVerify = { ...bodyArgs, verify: null };
+check('held-back: a pass on a row with no verifier evidence gives exactly that row\'s current body',
+  buildPrBody({ ...noVerify, heldBack: { result: 'pass' } }) === buildPrBody(noVerify)
+  && !/held-back/i.test(buildPrBody({ ...noVerify, heldBack: { result: 'pass' } }))
+  && buildPrBody(noVerify).includes('- (no verifier evidence collected)'));
+// publish() is the caller that has to THREAD the key: a body built without it is well-formed
+// and silently missing the line, which no check on buildPrBody alone can see. Source-level,
+// because reaching publish()'s PR branch for real needs a remote, a forge and a clone.
+const publishSrc = fs.readFileSync(path.join(ROOT, 'runner', 'publish.js'), 'utf8');
+const buildCalls = publishSrc.split('\n').filter((l) => /buildPrBody\(\{/.test(l));
+check('held-back: every buildPrBody call inside runner/publish.js passes heldBack through',
+  buildCalls.length >= 1 && buildCalls.every((l) => /\bheldBack\b/.test(l)));
+// `}, log, tr)` also closes earlier calls in this file, so the end of the argument object is
+// searched FROM the publish call, never from the top — indexOf from 0 yields a negative-length
+// slice and an empty string, which passes nothing and looks like a missing pass-through.
+const runSrc = fs.readFileSync(path.join(ROOT, 'runner', 'run.js'), 'utf8');
+const pubAt = runSrc.indexOf('publish(cfg, {');
+const pubEnd = pubAt < 0 ? -1 : runSrc.indexOf('}, log, tr)', pubAt);
+check('held-back: runOneTask hands its held-back result to publish',
+  pubAt >= 0 && pubEnd > pubAt && /^\s*heldBack,\s*$/m.test(runSrc.slice(pubAt, pubEnd)));
+
 try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* best effort */ }
 console.log(`${count - failed}/${count} checks passed`);
 process.exit(failed ? 1 : 0);

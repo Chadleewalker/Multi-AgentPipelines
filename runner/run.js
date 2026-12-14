@@ -465,6 +465,10 @@ async function runOneTask(cfg, issue, log, token, gate) {
       verify: artifacts.verify,
       issue,
       runId: log.runId,
+      // §4.4: the result this task already has, handed on unchanged. A pull request is only
+      // ever opened for a `pass` (a fail or a missing verdict overrode the outcome above), so
+      // this is how the one line that says so reaches the body.
+      heldBack,
     }, log, tr)
     : { pushed: false, branch: ws.branch, prUrl: null };
   branchPushed = published.pushed;
