@@ -465,6 +465,7 @@ async function runOneTask(cfg, issue, log, token, gate) {
       verify: artifacts.verify,
       issue,
       runId: log.runId,
+      heldBack,
     }, log, tr)
     : { pushed: false, branch: ws.branch, prUrl: null };
   branchPushed = published.pushed;

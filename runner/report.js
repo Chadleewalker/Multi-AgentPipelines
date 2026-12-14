@@ -133,6 +133,9 @@ function renderReport(manifest) {
       // §4.4 (repo-cl9): the required build gate's verdict, shown only when one ran.
       if (t.verification.build) L.push(`- Build: **${t.verification.build}**`);
       L.push(`- Regressions: **${t.verification.regressions || 'n/a'}**`);
+      if (t.heldBack && t.heldBack.result === 'pass') {
+        L.push('- Held-back tests: **pass**');
+      }
       if (t.verification.evidence) {
         L.push('');
         L.push('```');
@@ -150,6 +153,26 @@ function renderReport(manifest) {
       L.push('- _(no verifier evidence collected)_');
     }
     L.push('');
+
+    // §4.4 (change-log row `held-back-tests`): a held-back failure or a missing verdict
+    // overrides the outcome; it is shown here, after the verification evidence block and
+    // before the stuck-state / scope / attempt-notes / error blocks. The output tail, when
+    // present (a non-empty string after trimming), follows as a fenced block.
+    if (t.heldBack && (t.heldBack.result === 'fail' || t.heldBack.result === 'error')) {
+      const hb = t.heldBack;
+      if (hb.result === 'fail') {
+        L.push('**Held-back tests failed — outcome overridden, no pull request**');
+      } else {
+        L.push(`**Held-back tests gave no verdict (${hb.reason}) — outcome overridden, no pull request**`);
+      }
+      L.push('');
+      if (typeof hb.output === 'string' && hb.output.trim() !== '') {
+        L.push('```');
+        L.push(String(hb.output).trim());
+        L.push('```');
+        L.push('');
+      }
+    }
 
     if (t.stuckState) {
       L.push('**Stuck state**');

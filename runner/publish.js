@@ -41,7 +41,7 @@ const CONFIG_NAMED = '(named in the run config, not verified by the server)';
 // default-mode run makes, and every call made before endpoint mode existed — produces
 // exactly the text it always did: the block below is the only addition, and nothing above
 // it reads the key.
-function buildPrBody({ issueMarkdown, status, verify, outcome, branch, runId, endpoint }) {
+function buildPrBody({ issueMarkdown, status, verify, outcome, branch, runId, endpoint, heldBack }) {
   const lines = [];
   lines.push('## Spec');
   lines.push('');
@@ -75,6 +75,7 @@ function buildPrBody({ issueMarkdown, status, verify, outcome, branch, runId, en
     // legacy target with no buildCommand keeps its previous, build-free evidence block.
     if (verify.build && verify.build !== 'absent') lines.push(`- Build: **${verify.build}**`);
     lines.push(`- Regression suite: **${verify.regressions}**`);
+    if (heldBack && heldBack.result === 'pass') lines.push('- Held-back tests: **pass**');
     if (verify.acceptanceOutput) {
       lines.push('');
       lines.push('<details><summary>Acceptance output</summary>');
@@ -270,7 +271,7 @@ function openPr(dir, { branch, title, body, baseBranch, forge, endpoint, log, tr
 
 // Full publish step for one finished task.
 function publish(cfg, ctx, log, traceId) {
-  const { ws, outcome, hasCommits, issueMarkdown, status, verify, issue, runId } = ctx;
+  const { ws, outcome, hasCommits, issueMarkdown, status, verify, issue, runId, heldBack } = ctx;
   const result = { pushed: false, branch: ws.branch, prUrl: null };
 
   if (!hasCommits) {
@@ -297,7 +298,7 @@ function publish(cfg, ctx, log, traceId) {
   // value does both halves: it adds the mode's two lines to the body, and it names the
   // address openPr strips from the body on the way to the forge.
   const endpoint = cfg.modelEndpoint;
-  const body = buildPrBody({ issueMarkdown, status, verify, outcome, branch: ws.branch, runId, endpoint });
+  const body = buildPrBody({ issueMarkdown, status, verify, outcome, branch: ws.branch, runId, endpoint, heldBack });
   const pr = openPr(ws.dir, {
     branch: ws.branch, title, body, baseBranch: ws.defaultBranch, forge: cfg.forge, endpoint, log, traceId,
   });
