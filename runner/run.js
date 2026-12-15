@@ -613,16 +613,15 @@ async function runQueue(cfg, log, token, gate, startedAt) {
   }
   log.info(t, `queue drained: ${results.map((r) => `${r.issueId}=${r.outcome}`).join(', ') || '(nothing ran)'}`);
 
-  const manifestObj = {
+  const { manifest } = writeManifest(log.dir, {
     runId: log.runId,
     startedAt,
     finishedAt: new Date().toISOString(),
     targetRepo: cfg.targetRepoRemote,
     concurrency: cfg.concurrency,
     tasks: results,
-  };
-  if (skipped.length) manifestObj.skipped = skipped;
-  const { manifest } = writeManifest(log.dir, manifestObj);
+    ...(skipped.length ? { skipped } : {}),
+  });
   const reportFile = writeReport(log.dir, manifest);
   log.info(t, `run report: ${reportFile}`);
 
