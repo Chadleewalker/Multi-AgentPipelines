@@ -8,6 +8,66 @@ _Last updated: 2026-12-15_
 
 ## Where things stand
 
+**Held-back tests, step seven of nine (`repo-1bm`, 2026-12-15): the run report names the tasks
+the run did not launch.** The step above decided that a ready task with no held-back set is
+skipped in endpoint mode, and wrote those tasks to `run.json`'s root `skipped` array and to the
+run log. `renderReport` now draws them, so a skip is visible in the artifact a reviewer opens
+rather than only in the two a reviewer has to go looking for.
+
+The block sits directly after the line `Ordered by how much scrutiny each item needs.` and the
+empty line that follows it — a line every report has, with or without task sections, which is
+why it is the anchor. It is therefore above the first task section, and above the `---` rule
+when `tasks` is empty. **That case is the point of the placement**: a run in which every ready
+task was skipped renders a report whose only content is the block, and a reader has to learn
+what is *missing* before reading what is present. The block is five lines for two entries —
+`**Skipped — not run (<n>):**`, an empty line, one `` - `<issueId>` — <reason> `` line per entry
+in **array order**, and an empty line.
+
+Three details are deliberate. The **reason is shown unchanged**: it is one of the two fixed
+strings the host writes (`schemas/run.schema.json` pins them as an enum), never a container's
+words and never git's, so there is nothing to truncate and a reworded reason is the one thing
+that could make a skip read as a failure. The entry's **`title` is not drawn**, though the
+manifest carries it — the issue id is what a reviewer looks up, and a title on that line would
+read as a task-section heading. And **skipped entries are not counted** in the `**<n> task(s)**`
+line: they have no outcome to count, no attempts and no section, because no workspace was
+prepared and no container started. A manifest with no `skipped` key, or with `skipped: []`,
+renders **byte-identically** to before and contains the word *skipped* nowhere in any letter
+case, which is what the guard half of the frozen suite pins against literals of today's output.
+
+`writeManifest` and `byScrutiny` are untouched; the root array already reached `run.json` in its
+given order. The frozen suite is `tests/acceptance/repo-1bm/` (32 checks, one file, no child
+process). It adds no `scripts/test-*.sh`, so the Docker-free count is unchanged — but the
+re-runnable half was extended rather than left frozen (repo-dhp's lesson): `scripts/test-report.sh`
+gained an eighth section of nine checks, on its own synthetic manifest for the reason the seventh
+gives and one more, that a skipped entry is not a task row and so cannot be added to the first
+fixture at all.
+It was proven **red without the work**: removing the block, sorting the entries by id, drawing
+the title, counting the skips in the task count, drawing the block for an empty array, dropping
+either of the block's two empty lines, and moving the block below the task sections — eight
+mutations, every one caught, each by the check meant for it. Still unbuilt from the sequence as
+this step shipped: the storage tool (`repo-h6w`, `repo-nb4`).
+
+**What a merge still owes, and two host obligations this task could not discharge.** The merge
+owes `bash scripts/test-all.sh` on the reference host — in particular `scripts/test-report.sh`,
+whose first check shells `npx --yes -p ajv-formats -p ajv-cli` and therefore fails inside a task
+container for an environmental reason only (the egress allowlist blocks the npm registry, `npm
+error code E403`, before a schema is read at all); everything after it was green in here, and the
+manifest it validates is the first fixture, which has no `skipped` key. The schema side was
+checked by hand instead: `schemas/run.schema.json` already declares the root `skipped` array and
+pins `reason` as an enum of exactly the two strings the host writes, so nothing was owed there —
+this task only renders what `writeManifest` already carried. The first obligation is §4.11's
+enumeration: **item 9 lists what the report holds per task and names nothing run-level**, so the
+report has gained a run-level block its own contract section does not mention — the same gap
+`repo-uig` and `repo-yf0` each found one task after adding to an artifact. §4.4 item 4 does
+declare it ("names it with the reason in the run log, the run manifest and the report"), so this
+is an enumeration that trails its declaration rather than a design that disagrees with the code,
+and `DESIGN.md` is outside this task's allowed files. The second is `docs/pipeline-diagram.md`,
+likewise outside the list, and it is a *named* sentence rather than a general look: the paragraph
+under the Beads state diagram says a skipped task "is named once in the run log and once in the
+manifest's root `skipped` array" — true when it was written, short by one place now. `CLAUDE.md`
+says task docs phases keep that file current, but the allowed-files list wins where the two
+disagree (repo-lh4's lesson), so it is recorded here instead of edited.
+
 **Held-back tests, step six of nine (`repo-ku6`, 2026-12-15): in endpoint mode a held-back set
 is now a precondition for launching at all.** Two things landed together, and the first is what
 made the second testable.
@@ -64,7 +124,8 @@ fixture that is green without it:
 `runOneTask` deliberately does **not** make this check: the earlier frozen suites call it in
 endpoint mode against a remote with no held-back ref and require it to run the container, and the
 requirement is a *queue admission* decision taken once, not a per-task one. `runner/queue.js` and
-`runner/report.js` are unchanged — showing `skipped` in the run report is still unbuilt. The new
+`runner/report.js` are unchanged — showing `skipped` in the run report was still unbuilt when
+this step shipped, and has since landed (`repo-1bm`, see the entry above). The new
 Docker-free suite is `scripts/test-heldback-required.sh`; what it covers and the three mutations
 run against it are under **Test suites** below.
 
@@ -102,7 +163,7 @@ evidence block, dropping the trim, drawing an empty fence for an absent output, 
 reason code, and each of the two pass-through links in turn — eight mutations, every one caught.
 Still unbuilt from the sequence when this step shipped: the skipped-task block (`repo-1bm`),
 the storage tool (`repo-h6w`, `repo-nb4`) and the endpoint-mode requirement (`repo-ku6`) — the
-last of those has since landed, see the entry at the top.
+first and last of those have since landed, see the entries at the top.
 
 **Held-back tests, step three of nine (`repo-6c0`, 2026-12-10):** the two steps below built
 `runHeldBack` and left it **unreachable from the runner**; it is wired in now, and the
@@ -142,8 +203,8 @@ fixed sentence points at were unbuilt when this step shipped and are built now (
 above); for the interval between the two, the detail of an override is in
 `runs/<runId>/run.json` (`heldBack.output` on the task's row) and the override itself is in
 the run log. Still unbuilt when this step shipped: the skipped-task block (`repo-1bm`), the
-storage tool (`repo-h6w`, `repo-nb4`) and the endpoint-mode requirement (`repo-ku6`) — the last
-of those has since landed, see the entry at the top. The frozen suite is
+storage tool (`repo-h6w`, `repo-nb4`) and the endpoint-mode requirement (`repo-ku6`) — the first
+and last of those have since landed, see the entries at the top. The frozen suite is
 `tests/acceptance/repo-6c0/` (187 checks across two files, driving the real `runOneTask` with
 the real `runner/heldback.js` against a throwaway bare remote); it adds no
 `scripts/test-*.sh`, so the Docker-free count is unchanged.
@@ -189,8 +250,8 @@ carry the held-back commit has since landed too (`repo-7sa`, merged — this par
 `runner/workspace.js` still clones plainly, and it no longer does). Also still
 unbuilt from the sequence: the storage tool (`repo-h6w`,
 `repo-nb4`) and the report and PR text
-(`repo-1bm`, `repo-lh4`) — the endpoint-mode requirement (`repo-ku6`) has since landed, see the
-entry at the top. The new Docker-free suite is `scripts/test-heldback.sh`; what it
+(`repo-1bm`, `repo-lh4`) — the endpoint-mode requirement (`repo-ku6`) and both halves of that
+report and PR text have since landed, see the entries at the top. The new Docker-free suite is `scripts/test-heldback.sh`; what it
 proves beyond the frozen tests, and the eight mutations run against both, are under
 **Test suites** below.
 
@@ -1977,7 +2038,7 @@ editing the sweep. Flags: `--list`, `--only <substr>`, `--skip <substr>`, `--fai
 | `scripts/test-verifier.sh` | tamper detection, frozen config, regression evidence |
 | `scripts/test-entrypoint.sh` | the container loop, all exit codes |
 | `scripts/test-runner-*.sh` | bootstrap, queue, workspace, container, pause, publish, memory |
-| `scripts/test-report.sh` | manifest schema, scrutiny ordering, idempotency |
+| `scripts/test-report.sh` | manifest schema, scrutiny ordering, idempotency — plus two sections on their own synthetic manifests, because the first fixture is enumerated by three expectations at once (the exact section order, the exact manifest order, and the `6 task(s)` count): the held-back verdicts (change-log row `held-back-tests`, task `repo-lh4`) and the skipped-task block (task `repo-1bm`). Both pin *placement and reversibility* rather than presence — for `repo-1bm`, the block between the scrutiny line and the first task section, array order rather than order by id, the title carried in the manifest and not drawn, the task count untouched by the skips, the same placement above the `---` when `tasks` is empty, both no-skip spellings rendering as before with no mention of skipping in any letter case, and that deleting exactly the added lines gives back the report rendered from the same rows with no `skipped` key at all |
 | `scripts/test-isolation.sh` | no push, read-only scaffolding, no egress, one credential |
 | `scripts/test-fixture.sh` | the fixture repo is a valid pipeline target |
 | `scripts/test-changelog.sh` | `DESIGN.md` §12 row identity — slug refs, uniqueness, citations |
