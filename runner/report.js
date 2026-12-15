@@ -70,6 +70,25 @@ function renderReport(manifest) {
   L.push('Ordered by how much scrutiny each item needs.');
   L.push('');
 
+  // §4.4 (change-log row `held-back-tests`): the tasks the run did not launch. A skip is
+  // decided before any container exists, so a skipped item has no outcome, no attempts and
+  // no section of its own — it is named here or it is only in the log and `run.json`, which
+  // is how a reviewer comes to read a report of six tasks for a queue of eight and conclude
+  // the other two were never ready. The block sits above the first task section (and above
+  // the `---` when every task was skipped, which is the report of a run that launched
+  // nothing) because a reader has to know what is MISSING before reading what is present.
+  //
+  // The reason is shown unchanged: it is written by the host, not by a container, and a
+  // truncated or reworded reason is the one thing that could make a skip read as a failure.
+  // The entry's `title` is deliberately not drawn — the issue id is what a reviewer looks
+  // up, and a title here would make a skipped line look like a task section heading.
+  if (Array.isArray(manifest.skipped) && manifest.skipped.length) {
+    L.push(`**Skipped — not run (${manifest.skipped.length}):**`);
+    L.push('');
+    for (const s of manifest.skipped) L.push(`- \`${s.issueId}\` — ${s.reason}`);
+    L.push('');
+  }
+
   for (const t of manifest.tasks) {
     L.push(`## ${t.issueId} — ${LABEL[t.outcome] || t.outcome}`);
     L.push('');

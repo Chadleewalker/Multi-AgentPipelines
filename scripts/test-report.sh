@@ -258,6 +258,94 @@ if (renderReport({ ...head, tasks: rows }) === text && JSON.stringify(rows[1].he
 else fail("renderReport is not pure, or it mutated the manifest");
 ' "$ROOT" || FAIL=1
 
+# 6b. Skipped tasks reach the report (4.4; change-log row `held-back-tests`). Its own manifest
+# again, for the reason 6a gives, and with one more: a skipped entry is NOT a task row, so it
+# cannot be added to the fixture above at all — the "6 task(s)" count is exactly the thing this
+# block must not touch.
+#
+# What is pinned is PLACEMENT, ORDER and REVERSIBILITY rather than presence. The discriminating
+# fixtures are the ones a presence check cannot tell apart: an array whose order differs from the
+# order by id (so a sorted implementation is red rather than coincidentally right), an entry
+# carrying a title marker that must not be drawn, an empty `tasks` array (the report of a run
+# that launched nothing, where the block's neighbour is `---` and not a task section), and the
+# two no-skip spellings, which must render the word "skipped" nowhere in any letter case.
+node -e '
+const { renderReport } = require(process.argv[1] + "/runner/report");
+const DASH = "—";
+const ANCHOR = "Ordered by how much scrutiny each item needs.";
+const R1 = "no held-back tests; required in endpoint mode";
+const R2 = "held-back check failed; required in endpoint mode";
+// Array order differs from the order by id on purpose: x-9 is written first.
+const SKIPPED = [
+  { issueId: "x-9", title: "TITLE-MARK-9", reason: R1 },
+  { issueId: "x-1", title: "TITLE-MARK-1", reason: R2 },
+];
+const head = { runId: "sk-synth", startedAt: "2026-07-25T20:00:00Z", finishedAt: "2026-07-25T21:00:00Z" };
+const rows = [
+  { issueId: "s-stuck", outcome: "stuck", attempts: 3, attemptNotes: ["n"],
+    verification: { acceptance: "fail", regressions: "absent" }, stuckState: "ST" },
+  { issueId: "s-done", outcome: "done", attempts: 1, attemptNotes: ["n"],
+    verification: { acceptance: "pass", regressions: "pass" } },
+];
+const clone = (v) => JSON.parse(JSON.stringify(v));
+const text = renderReport({ ...head, tasks: clone(rows), skipped: clone(SKIPPED) });
+const base = renderReport({ ...head, tasks: clone(rows) });
+const L = text.split("\n");
+const fail = (m) => { console.log("FAIL  " + m); process.exitCode = 1; };
+const ok = (m) => console.log("PASS  " + m);
+const seq = (lines, want) => {
+  let n = 0;
+  for (let i = 0; i + want.length <= lines.length; i += 1) {
+    if (want.every((w, j) => lines[i + j] === w)) n += 1;
+  }
+  return n;
+};
+const HEAD_2 = "**Skipped " + DASH + " not run (2):**";
+const E9 = "- `x-9` " + DASH + " " + R1;
+const E1 = "- `x-1` " + DASH + " " + R2;
+// Place: after the anchor and its empty line, and before the FIRST task section.
+if (seq(L, [ANCHOR, "", HEAD_2, "", E9, E1, ""]) === 1
+  && L.findIndex((l) => l.startsWith("## ")) === L.indexOf(HEAD_2) + 5) ok("report draws the skipped block between the scrutiny line and the first task section");
+else fail("skipped block missing or misplaced");
+// Order is ARRAY order. x-1 sorts first by id, so a sorted implementation reddens here only.
+if (L.indexOf(E1) === L.indexOf(E9) + 1) ok("skipped entries are drawn in array order, not in order by id");
+else fail("skipped entries were reordered");
+// A title is carried in the manifest and must not be drawn.
+if (!/TITLE-MARK/.test(text)) ok("a skipped entry title is not drawn");
+else fail("a skipped entry title reached the report");
+// The count line is about launched tasks: two rows, two skips, and it still reads 2.
+if (L.filter((l) => /task\(s\)\*\*/.test(l)).length === 1 && L.includes("**2 task(s)**: 1 done · 1 stuck"))
+  ok("skipped entries are not counted in the task count line");
+else fail("the task count line counted skipped entries");
+// The heading carries the number of entries.
+const one = renderReport({ ...head, tasks: clone(rows), skipped: [clone(SKIPPED[0])] }).split("\n");
+if (one.filter((l) => l === "**Skipped " + DASH + " not run (1):**").length === 1
+  && one.filter((l) => /^\*\*Skipped/.test(l)).length === 1) ok("the skipped heading carries the number of entries");
+else fail("the skipped heading miscounts its entries");
+// Reversibility: 2 + n added lines, and nothing else moved.
+const cut = L.slice();
+cut.splice(cut.indexOf(HEAD_2), 5);
+if (cut.join("\n") === base) ok("removing exactly the skipped lines gives back the report without them");
+else fail("the skipped block is not an insertion: the rest of the report moved");
+// Every task skipped: the block keeps its place, and its neighbour is the footer rule.
+const empty = renderReport({ ...head, tasks: [], skipped: clone(SKIPPED) }).split("\n");
+const h = empty.indexOf(HEAD_2);
+if (h > 0 && empty[h - 2] === ANCHOR && empty[h - 1] === "" && empty[h + 5] === "---"
+  && empty.includes("**0 task(s)**: none")) ok("a run that launched nothing draws the block in the same place, above the rule");
+else fail("the block moved when every task was skipped");
+// No skips: both spellings render as before, and say nothing about skipping.
+const noKey = renderReport({ ...head, tasks: clone(rows) });
+const emptyArr = renderReport({ ...head, tasks: clone(rows), skipped: [] });
+if (noKey === emptyArr && noKey === base && ![noKey, emptyArr].some((t) => /skipped/i.test(t)))
+  ok("no skipped key and an empty skipped array render identically, and mention no skips");
+else fail("a report with no skips changed");
+// Pure, and it does not eat its own input.
+const again = renderReport({ ...head, tasks: clone(rows), skipped: clone(SKIPPED) });
+if (again === text && SKIPPED[0].title === "TITLE-MARK-9" && SKIPPED.map((s) => s.issueId).join() === "x-9,x-1")
+  ok("renderReport is pure and leaves the skipped array it was given unchanged");
+else fail("renderReport is not pure, or it mutated the skipped array");
+' "$ROOT" || FAIL=1
+
 # 7. Generated-not-edited marker, and no LLM involved.
 grep -q "never edit by hand" "$REP" && pass "report marked generated" || fail "generated marker missing"
 grep -q "claude" "$ROOT/runner/report.js" && fail "report generator invokes an LLM" || pass "report is deterministic scaffolding"
