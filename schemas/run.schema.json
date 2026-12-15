@@ -140,6 +140,22 @@
           "error": { "type": "string" }
         }
       }
+    },
+    "skipped": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["issueId", "reason"],
+        "properties": {
+          "issueId": { "type": "string" },
+          "title": { "type": "string" },
+          "reason": {
+            "type": "string",
+            "enum": ["no held-back tests; required in endpoint mode", "held-back check failed; required in endpoint mode"]
+          }
+        }
+      }
     }
   }
 }

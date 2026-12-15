@@ -27,6 +27,7 @@ const { createPauseGate } = require('./pause');
 const { fileMemoryNotes, shouldFileMemory } = require('./memory');
 const { checkScope, admitScope, readScopeConfig } = require('./scope');
 const { runHeldBack } = require('./heldback');
+const { listHeldBackIds, HELDBACK_QUERY_TIMEOUT_MS } = require('./heldback-required');
 const { publish } = require('./publish');
 const { writeManifest, writeReport } = require('./report');
 const { spawnScript } = require('./host-shell');
@@ -561,6 +562,73 @@ async function runOneTask(cfg, issue, log, token, gate) {
   }
 }
 
+
+async function runQueue(cfg, log, token, gate, startedAt) {
+  const t = `${log.runId}/preflight`;
+  const q = readyQueue(cfg);
+  if (!q.ok) {
+    log.error(t, `cannot read the Beads ready queue: ${q.error}`);
+    return { ok: false, error: q.error };
+  }
+  log.info(t, queueSummary(q.issues, q.skipped));
+
+  const R1 = 'no held-back tests; required in endpoint mode';
+  const R2 = 'held-back check failed; required in endpoint mode';
+
+  // Endpoint-mode requirement (DESIGN.md §4.4): ask the remote once which held-back
+  // sets exist, then skip ready tasks that have none. Epics are never in q.issues, so
+  // they are unaffected and never appear in `skipped`.
+  let skipped = [];
+  let runnable = q.issues;
+  if (cfg.modelEndpoint) {
+    const hb = listHeldBackIds(cfg.targetRepoRemote, HELDBACK_QUERY_TIMEOUT_MS);
+    if (!hb.ok) {
+      log.error(t, `held-back check failed: ${hb.error}`);
+      for (const issue of q.issues) {
+        log.error(log.trace(issue.id), `skipped ${issue.id}: ${R2}`);
+        skipped.push({ issueId: issue.id, title: issue.title || '', reason: R2 });
+      }
+      runnable = [];
+    } else {
+      const ids = new Set(hb.ids || []);
+      const toRun = [];
+      for (const issue of q.issues) {
+        if (ids.has(issue.id)) {
+          toRun.push(issue);
+        } else {
+          log.error(log.trace(issue.id), `skipped ${issue.id}: ${R1}`);
+          skipped.push({ issueId: issue.id, title: issue.title || '', reason: R1 });
+        }
+      }
+      runnable = toRun;
+    }
+  }
+
+  const drained = await drainQueue(runnable, (issue) => runOneTask(cfg, issue, log, token, gate), cfg.concurrency);
+  const results = drained.filter(Boolean);
+
+  if (gate && gate.waits) {
+    log.info(t, `run-level rate-limit park: ${gate.waits} shared wait(s), ${gate.cycles} cycle(s) spent` +
+      `${gate.exhausted ? ' — the run-level pause cap fired; refused tasks stay open for the next run' : ''}`);
+  }
+  log.info(t, `queue drained: ${results.map((r) => `${r.issueId}=${r.outcome}`).join(', ') || '(nothing ran)'}`);
+
+  const manifestObj = {
+    runId: log.runId,
+    startedAt,
+    finishedAt: new Date().toISOString(),
+    targetRepo: cfg.targetRepoRemote,
+    concurrency: cfg.concurrency,
+    tasks: results,
+  };
+  if (skipped.length) manifestObj.skipped = skipped;
+  const { manifest } = writeManifest(log.dir, manifestObj);
+  const reportFile = writeReport(log.dir, manifest);
+  log.info(t, `run report: ${reportFile}`);
+
+  return { ok: true, manifest, reportFile };
+}
+
 async function main() {
   const args = parseArgs(process.argv);
 
@@ -579,14 +647,6 @@ async function main() {
   log.info(t, `target: ${cfg.targetRepoPath} -> ${cfg.targetRepoRemote}`);
 
   // ---- the run's one credential (§6, §4.8; change-log row `model-endpoint`) ----
-  // A run is in endpoint mode or in default mode, decided once, by the presence of
-  // `modelEndpoint`. The gate is the FIRST thing after the config loads and sits ahead of
-  // preflight — so ahead of the project lock and of every Beads call — because a run that
-  // cannot authenticate has nothing useful to do and should touch nothing on the way out.
-  // The two branches never fall back to each other: an endpoint-mode run with no key is
-  // refused by name even when a subscription token happens to be present, since accepting
-  // whichever credential is lying around is how a run ends up with two routes out.
-  // Whichever one is loaded travels on as `token` — one name, one value, one route.
   let token;
   if (cfg.modelEndpoint) {
     token = loadEndpointKey(REPO_ROOT);
@@ -594,7 +654,6 @@ async function main() {
       log.error(t, 'no PIPELINE_ENDPOINT_KEY (.env.pipeline or environment) — tasks cannot authenticate to the configured model endpoint');
       process.exit(2);
     }
-    // The address, never the key: this line is written to run.log.
     log.info(t, `endpoint-mode key loaded (endpoint ${cfg.modelEndpoint.url}, model ${cfg.modelEndpoint.model} as named in the run config)`);
   } else {
     token = loadToken(REPO_ROOT);
@@ -608,18 +667,9 @@ async function main() {
   const pre = preflight(cfg, REPO_ROOT, log);
   if (!pre.ok) {
     log.error(t, `PREFLIGHT FAILED — no tasks launched: ${pre.reason}`);
-    // A run refused by the project lock started nothing (§4.12): the lock is the first
-    // gate, so there is no network of ours to tear down — and tearing one down here would
-    // be acting on plumbing that belongs to the run that holds the lock. Every other
-    // preflight failure has already released the lock itself.
     if (!pre.locked) networkDown(REPO_ROOT, cfg);
     process.exit(1);
   }
-  // The lock is ours from here to process exit. Registered once, at the point it becomes
-  // true, so every later way out — the queue-read abort below, an unexpected throw, the
-  // normal end — leaves the project free for the next run rather than a stale lock for it
-  // to take over (§4.12). Best effort by construction: a process killed outright runs no
-  // handler, which is exactly the case takeover exists for.
   process.on('exit', () => {
     try { releaseLock(REPO_ROOT, cfg.targetRepoPath); } catch { /* never mask the real exit */ }
   });
@@ -632,55 +682,18 @@ async function main() {
     return;
   }
 
-  // ---- the task loop (§4.12): drain the ready queue, one container per task ----
-  const q = readyQueue(cfg);
-  if (!q.ok) {
-    log.error(t, `cannot read the Beads ready queue: ${q.error}`);
+  const gate = createPauseGate(cfg, log, { token });
+  const rr = await runQueue(cfg, log, token, gate, startedAt);
+  if (!rr.ok) {
     networkDown(REPO_ROOT, cfg);
     process.exit(1);
   }
-  log.info(t, queueSummary(q.issues, q.skipped));
-
-  // Every task is the same body; `concurrency` (default 1) decides how many of them are
-  // in flight at once, and the drain hands back one row per queued issue in READY-QUEUE
-  // ORDER — so the manifest reads the same at any depth. A row is null only where the
-  // issue could not be claimed and nothing ran.
-  //
-  // ONE park for the whole run (§7). A usage limit belongs to the subscription window, not
-  // to a task, so the gate holds the single shared wait and the single run-level cycle cap
-  // that every task in this drain reports into and waits behind.
-  const gate = createPauseGate(cfg, log, { token });
-  const drained = await drainQueue(q.issues, (issue) => runOneTask(cfg, issue, log, token, gate), cfg.concurrency);
-  const results = drained.filter(Boolean);
-
-  if (gate.waits) {
-    log.info(t, `run-level rate-limit park: ${gate.waits} shared wait(s), ${gate.cycles} cycle(s) spent` +
-      `${gate.exhausted ? ' — the run-level pause cap fired; refused tasks stay open for the next run' : ''}`);
-  }
-  log.info(t, `queue drained: ${results.map((r) => `${r.issueId}=${r.outcome}`).join(', ') || '(nothing ran)'}`);
-
-  // ---- manifest + report (§4.9, §4.12) ----
-  const { manifest } = writeManifest(log.dir, {
-    runId: log.runId,
-    startedAt,
-    finishedAt: new Date().toISOString(),
-    targetRepo: cfg.targetRepoRemote,
-    // The CONFIGURED (or defaulted) setting, not the observed peak in flight: what the run
-    // was allowed to do is the thing a later reader needs to interpret its wall clock.
-    concurrency: cfg.concurrency,
-    tasks: results,
-  });
-  const reportFile = writeReport(log.dir, manifest);
-  log.info(t, `run report: ${reportFile}`);
+  const { manifest, reportFile } = rr;
 
   networkDown(REPO_ROOT, cfg);
   log.info(t, `run finished; artifacts in ${log.dir}`);
 }
 
-// Guarded, so `require('runner/run.js')` runs NOTHING and the scheduler above is reachable
-// to a Docker-free test (§7). main() cannot run in a task container anyway — it sits behind
-// loadToken and a Docker preflight that always fails there — and every caller in this repo
-// invokes this file as `node runner/run.js`, so the guard costs nothing.
 if (require.main === module) {
   main().catch((e) => {
     console.error(`runner: unexpected failure — ${e && e.stack ? e.stack : e}`);
@@ -688,11 +701,4 @@ if (require.main === module) {
   });
 }
 
-// `executeTask` is exported for the same reason: its PIPELINE_EXEC_STUB branch is the one
-// path a Docker-free suite can execute, and "the stub path does not block the event loop"
-// is exactly the kind of thing that regresses silently back to spawnSync.
-// `runOneTask` is exported for the same reason again: everything it reaches — Beads, git,
-// gh, the container — is behind a seam (PIPELINE_BD_CMD, targetRepoRemote, PIPELINE_GH_CMD,
-// PIPELINE_EXEC_STUB), so "a refused task never touches Beads" and "an exit-20 task reports
-// to the gate exactly once" are both provable without Docker.
-module.exports = { drainQueue, executeTask, runOneTask };
+module.exports = { drainQueue, executeTask, runOneTask, runQueue };
