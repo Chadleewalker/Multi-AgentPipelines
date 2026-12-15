@@ -70,6 +70,15 @@ function renderReport(manifest) {
   L.push('Ordered by how much scrutiny each item needs.');
   L.push('');
 
+  if (Array.isArray(manifest.skipped) && manifest.skipped.length > 0) {
+    L.push(`**Skipped — not run (${manifest.skipped.length}):**`);
+    L.push('');
+    for (const s of manifest.skipped) {
+      L.push(`- \`${s.issueId}\` — ${s.reason}`);
+    }
+    L.push('');
+  }
+
   for (const t of manifest.tasks) {
     L.push(`## ${t.issueId} — ${LABEL[t.outcome] || t.outcome}`);
     L.push('');
