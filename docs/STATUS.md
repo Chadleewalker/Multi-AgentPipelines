@@ -47,7 +47,7 @@ folder on disk. The id is gated by the exported `isSafeIssueId` — 1 to 64 char
 stop them.
 
 The frozen suite is `tests/acceptance/repo-h6w/` (116 checks) and the new Docker-free suite is
-`scripts/test-heldback-store.sh` (194 checks in `tests/unit/heldback-store.test.js`, 16 `PASS`
+`scripts/test-heldback-store.sh` (195 checks in `tests/unit/heldback-store.test.js`, 16 `PASS`
 lines in the wrapper). Fifteen mutations were run against both before shipping; thirteen reddened
 both suites, and the two that did not are worth recording. Building a tree path with `path.sep`
 instead of a literal `/` is **unobservable on Linux**, where the host separator already is `/` —
