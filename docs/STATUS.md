@@ -63,8 +63,8 @@ fixture that is green without it:
 
 `runOneTask` deliberately does **not** make this check: the earlier frozen suites call it in
 endpoint mode against a remote with no held-back ref and require it to run the container, and the
-requirement is a *queue admission* decision taken once, not a per-task one. `runner/queue.js` and
-`runner/report.js` are unchanged — showing `skipped` in the run report is still unbuilt. The new
+requirement is a *queue admission* decision taken once, not a per-task one. `runner/queue.js` is
+unchanged; showing `skipped` in the run report is now built (`repo-1bm`). The new
 Docker-free suite is `scripts/test-heldback-required.sh`; what it covers and the three mutations
 run against it are under **Test suites** below.
 
@@ -100,8 +100,7 @@ seventh section on its own synthetic manifest, and `tests/unit/pr-body.test.js` 
 section. Both were proven **red without the work**: dropping the pass line, moving it below the
 evidence block, dropping the trim, drawing an empty fence for an absent output, dropping the
 reason code, and each of the two pass-through links in turn — eight mutations, every one caught.
-Still unbuilt from the sequence when this step shipped: the skipped-task block (`repo-1bm`),
-the storage tool (`repo-h6w`, `repo-nb4`) and the endpoint-mode requirement (`repo-ku6`) — the
+Still unbuilt from the sequence when this step shipped: the storage tool (`repo-h6w`, `repo-nb4`) and the endpoint-mode requirement (`repo-ku6`) — the
 last of those has since landed, see the entry at the top.
 
 **Held-back tests, step three of nine (`repo-6c0`, 2026-12-10):** the two steps below built
@@ -141,7 +140,7 @@ unpushed. Silence from the remote is not evidence of absence. The report and PR 
 fixed sentence points at were unbuilt when this step shipped and are built now (`repo-lh4`,
 above); for the interval between the two, the detail of an override is in
 `runs/<runId>/run.json` (`heldBack.output` on the task's row) and the override itself is in
-the run log. Still unbuilt when this step shipped: the skipped-task block (`repo-1bm`), the
+the run log. Still unbuilt when this step shipped: the
 storage tool (`repo-h6w`, `repo-nb4`) and the endpoint-mode requirement (`repo-ku6`) — the last
 of those has since landed, see the entry at the top. The frozen suite is
 `tests/acceptance/repo-6c0/` (187 checks across two files, driving the real `runOneTask` with
@@ -189,7 +188,7 @@ carry the held-back commit has since landed too (`repo-7sa`, merged — this par
 `runner/workspace.js` still clones plainly, and it no longer does). Also still
 unbuilt from the sequence: the storage tool (`repo-h6w`,
 `repo-nb4`) and the report and PR text
-(`repo-1bm`, `repo-lh4`) — the endpoint-mode requirement (`repo-ku6`) has since landed, see the
+(`repo-lh4`) — the endpoint-mode requirement (`repo-ku6`) has since landed, see the
 entry at the top. The new Docker-free suite is `scripts/test-heldback.sh`; what it
 proves beyond the frozen tests, and the eight mutations run against both, are under
 **Test suites** below.
