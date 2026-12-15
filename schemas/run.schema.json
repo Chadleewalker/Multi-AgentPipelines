@@ -20,6 +20,29 @@
       "description": "Present when the run ended before draining the queue (preflight failure, operator stop).",
       "type": "string"
     },
+    "skipped": {
+      "description": "Ready tasks this run declined to launch, in ready-queue order (DESIGN.md 4.4, 4.12, change-log row `held-back-tests`). Written only in endpoint mode, where a held-back set on the remote is a precondition for launching at all: a task named here was left exactly as it was - no Beads call named it, no workspace was prepared and no container started, so its issue stays open for the next run. A skipped task has no row in `tasks`. Optional: the key is omitted entirely when nothing was skipped, so a default-mode manifest and one written before the requirement existed read identically. Epics are never here - they never reach the queue.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["issueId", "reason"],
+        "additionalProperties": false,
+        "properties": {
+          "issueId": { "type": "string" },
+          "title": {
+            "description": "The issue's title, or an empty string when Beads reported none.",
+            "type": "string"
+          },
+          "reason": {
+            "description": "Which of the two answers the remote gave. The difference is an answer versus no answer: the remote advertises no set for this issue, or the remote could not be asked at all. git's own message about the second never travels here - it goes to the run log only.",
+            "enum": [
+              "no held-back tests; required in endpoint mode",
+              "held-back check failed; required in endpoint mode"
+            ]
+          }
+        }
+      }
+    },
     "tasks": {
       "type": "array",
       "items": {

@@ -27,6 +27,7 @@ const { createPauseGate } = require('./pause');
 const { fileMemoryNotes, shouldFileMemory } = require('./memory');
 const { checkScope, admitScope, readScopeConfig } = require('./scope');
 const { runHeldBack } = require('./heldback');
+const { listHeldBackIds } = require('./heldback-required');
 const { publish } = require('./publish');
 const { writeManifest, writeReport } = require('./report');
 const { spawnScript } = require('./host-shell');
@@ -96,6 +97,14 @@ function heldBackNoteFor(runId, result) {
     + `The detail is in the run report on the host (runs/${runId}/report.md) `
     + 'and is deliberately not recorded here.';
 }
+
+// §4.4, §4.12: why a ready task was not launched in endpoint mode. Two reasons, and the
+// difference between them is the difference between an answer and no answer — a remote that
+// advertises no set for this issue, and a remote that could not be asked at all. Both leave
+// the issue exactly as it was, so the next run picks it up again; neither is a task outcome,
+// which is why a skipped task has no row in `tasks` and nothing in Beads names it.
+const SKIP_NO_HELD_BACK = 'no held-back tests; required in endpoint mode';
+const SKIP_CHECK_FAILED = 'held-back check failed; required in endpoint mode';
 
 const REPO_ROOT = path.join(__dirname, '..');
 
@@ -561,6 +570,105 @@ async function runOneTask(cfg, issue, log, token, gate) {
   }
 }
 
+// ---- the task loop, start to finish (§4.12) ---------------------------------------
+// Everything between "what is ready" and "what happened": read the queue, apply the
+// endpoint-mode held-back requirement, drain what remains through the worker pool, and
+// write the two artifacts a human reads in the morning.
+//
+// It is a function rather than a stretch of main() for one reason: main() sits behind the
+// credential gate and the Docker preflight, neither of which has a test seam, so nothing
+// in it can be executed by a Docker-free suite. Everything here reaches Beads, git, the
+// forge and the container through seams, so all of it can.
+//
+// Two rules travel with that, and both are checked on the source text because they are
+// what makes it executable at all: it never calls `process.exit` — it RESOLVES, and main()
+// decides what an unreadable queue costs the process — and it never touches the network
+// scripts, which reach Docker by name with no seam of their own.
+//
+//   { ok: true, manifest, reportFile }   the queue was read and drained
+//   { ok: false, error }                 the queue could not be read; neither file written
+async function runQueue(cfg, log, token, gate, startedAt) {
+  const t = `${log.runId}/preflight`;
+
+  const q = readyQueue(cfg);
+  if (!q.ok) {
+    log.error(t, `cannot read the Beads ready queue: ${q.error}`);
+    return { ok: false, error: q.error };
+  }
+  // The queue as Beads reported it, before any requirement below thins it: a reader of the
+  // log should see everything that was ready, including what this run declined to launch.
+  log.info(t, queueSummary(q.issues, q.skipped));
+
+  // ---- the endpoint-mode held-back requirement (§4.4) ----
+  // In endpoint mode a task is only launched when the remote already advertises a held-back
+  // set for it. The remote is asked ONCE, here, before the first container starts — not per
+  // task — so the answer every task is judged against is one snapshot taken at one instant,
+  // and a set pushed or deleted while the run is draining cannot make two tasks of the same
+  // run disagree about what the rules were.
+  //
+  // A skipped task is LEFT ALONE: no Beads call names it, no workspace is prepared for it,
+  // no container starts for it. It is named once in the log and once in the manifest, and
+  // the issue stays `open` for the next run. Skipping one never stops the ones after it.
+  //
+  // Default mode asks nothing and skips nothing: a run on the subscription route is the
+  // pipeline exactly as it was before this requirement existed.
+  let issues = q.issues;
+  const skipped = [];
+  if (cfg.modelEndpoint) {
+    const answer = listHeldBackIds(cfg.targetRepoRemote);
+    let blanketReason = null;
+    if (!answer.ok) {
+      // git's own message is evidence for a human and goes to the run log alone — it names
+      // the remote and whatever the transport had to say about it, and neither the manifest
+      // nor the report is the place for a third party's words about this host's plumbing.
+      log.error(t, `held-back check failed: ${answer.error}`);
+      blanketReason = SKIP_CHECK_FAILED;
+    }
+    const held = new Set(answer.ok ? answer.ids : []);
+    const launch = [];
+    for (const issue of issues) {
+      // Compared exactly: a neighbouring issue's set is not this one's (repo-gvm-note-2).
+      const reason = blanketReason || (held.has(issue.id) ? null : SKIP_NO_HELD_BACK);
+      if (!reason) { launch.push(issue); continue; }
+      log.error(log.trace(issue.id), `skipped ${issue.id}: ${reason}`);
+      skipped.push({ issueId: issue.id, title: issue.title || '', reason });
+    }
+    issues = launch;
+  }
+
+  // Every task is the same body; `concurrency` (default 1) decides how many of them are
+  // in flight at once, and the drain hands back one row per queued issue in READY-QUEUE
+  // ORDER — so the manifest reads the same at any depth. A row is null only where the
+  // issue could not be claimed and nothing ran.
+  const drained = await drainQueue(issues, (issue) => runOneTask(cfg, issue, log, token, gate), cfg.concurrency);
+  const results = drained.filter(Boolean);
+
+  if (gate.waits) {
+    log.info(t, `run-level rate-limit park: ${gate.waits} shared wait(s), ${gate.cycles} cycle(s) spent` +
+      `${gate.exhausted ? ' — the run-level pause cap fired; refused tasks stay open for the next run' : ''}`);
+  }
+  log.info(t, `queue drained: ${results.map((r) => `${r.issueId}=${r.outcome}`).join(', ') || '(nothing ran)'}`);
+
+  // ---- manifest + report (§4.9, §4.12) ----
+  const { manifest } = writeManifest(log.dir, {
+    runId: log.runId,
+    startedAt,
+    finishedAt: new Date().toISOString(),
+    targetRepo: cfg.targetRepoRemote,
+    // The CONFIGURED (or defaulted) setting, not the observed peak in flight: what the run
+    // was allowed to do is the thing a later reader needs to interpret its wall clock.
+    concurrency: cfg.concurrency,
+    tasks: results,
+    // Omitted entirely when nothing was skipped, so a default-mode manifest and one written
+    // before the requirement existed read identically.
+    ...(skipped.length ? { skipped } : {}),
+  });
+  const reportFile = writeReport(log.dir, manifest);
+  log.info(t, `run report: ${reportFile}`);
+
+  return { ok: true, manifest, reportFile };
+}
+
 async function main() {
   const args = parseArgs(process.argv);
 
@@ -633,45 +741,16 @@ async function main() {
   }
 
   // ---- the task loop (§4.12): drain the ready queue, one container per task ----
-  const q = readyQueue(cfg);
-  if (!q.ok) {
-    log.error(t, `cannot read the Beads ready queue: ${q.error}`);
+  // ONE park for the whole run (§7). A usage limit belongs to the subscription window, not
+  // to a task, so the gate holds the single shared wait and the single run-level cycle cap
+  // that every task in the drain reports into and waits behind. It is built HERE, once, and
+  // handed in: runQueue works a queue, it does not own the run's rate-limit policy.
+  const gate = createPauseGate(cfg, log, { token });
+  const drain = await runQueue(cfg, log, token, gate, startedAt);
+  if (!drain.ok) {
     networkDown(REPO_ROOT, cfg);
     process.exit(1);
   }
-  log.info(t, queueSummary(q.issues, q.skipped));
-
-  // Every task is the same body; `concurrency` (default 1) decides how many of them are
-  // in flight at once, and the drain hands back one row per queued issue in READY-QUEUE
-  // ORDER — so the manifest reads the same at any depth. A row is null only where the
-  // issue could not be claimed and nothing ran.
-  //
-  // ONE park for the whole run (§7). A usage limit belongs to the subscription window, not
-  // to a task, so the gate holds the single shared wait and the single run-level cycle cap
-  // that every task in this drain reports into and waits behind.
-  const gate = createPauseGate(cfg, log, { token });
-  const drained = await drainQueue(q.issues, (issue) => runOneTask(cfg, issue, log, token, gate), cfg.concurrency);
-  const results = drained.filter(Boolean);
-
-  if (gate.waits) {
-    log.info(t, `run-level rate-limit park: ${gate.waits} shared wait(s), ${gate.cycles} cycle(s) spent` +
-      `${gate.exhausted ? ' — the run-level pause cap fired; refused tasks stay open for the next run' : ''}`);
-  }
-  log.info(t, `queue drained: ${results.map((r) => `${r.issueId}=${r.outcome}`).join(', ') || '(nothing ran)'}`);
-
-  // ---- manifest + report (§4.9, §4.12) ----
-  const { manifest } = writeManifest(log.dir, {
-    runId: log.runId,
-    startedAt,
-    finishedAt: new Date().toISOString(),
-    targetRepo: cfg.targetRepoRemote,
-    // The CONFIGURED (or defaulted) setting, not the observed peak in flight: what the run
-    // was allowed to do is the thing a later reader needs to interpret its wall clock.
-    concurrency: cfg.concurrency,
-    tasks: results,
-  });
-  const reportFile = writeReport(log.dir, manifest);
-  log.info(t, `run report: ${reportFile}`);
 
   networkDown(REPO_ROOT, cfg);
   log.info(t, `run finished; artifacts in ${log.dir}`);
@@ -695,4 +774,9 @@ if (require.main === module) {
 // gh, the container — is behind a seam (PIPELINE_BD_CMD, targetRepoRemote, PIPELINE_GH_CMD,
 // PIPELINE_EXEC_STUB), so "a refused task never touches Beads" and "an exit-20 task reports
 // to the gate exactly once" are both provable without Docker.
-module.exports = { drainQueue, executeTask, runOneTask };
+// `runQueue` is exported for the strongest version of the same reason: it is the whole
+// queue loop, and every requirement it applies — which tasks launch, which are skipped and
+// why, what the manifest says about both — is invisible from inside a working run.
+module.exports = {
+  drainQueue, executeTask, runOneTask, runQueue,
+};
