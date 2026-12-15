@@ -4,9 +4,25 @@ Where the build actually is. Update this when something changes — it is the fi
 session reads to pick up the thread, and unlike a machine-local memory folder it travels
 with the repo.
 
-_Last updated: 2026-12-14_
+_Last updated: 2026-12-15_
 
 ## Where things stand
+
+**Held-back tests, step six of nine (`repo-ku6`, 2026-12-15):** the stretch of `main()` in
+`runner/run.js` from reading the ready queue to writing the report is now one function,
+`runQueue(cfg, log, token, gate, startedAt)`, exported from `runner/run.js`. In endpoint mode
+(`cfg.modelEndpoint` present) it asks `cfg.targetRepoRemote` once, before any task starts, which
+refs exist under `refs/pipeline/heldback/`, through the new module `runner/heldback-required.js`
+(`listHeldBackIds`, `HELDBACK_QUERY_TIMEOUT_MS` = 60000). A ready task with no such ref is skipped:
+named once in the log (`skipped <id>: no held-back tests; required in endpoint mode`) and once in
+`run.json`'s root `skipped` array (`{ issueId, title, reason }`), and otherwise left alone — no
+Beads call, no workspace, no container. If the remote cannot be asked, every ready task is skipped
+with `held-back check failed; required in endpoint mode`, preceded by one error-level line starting
+`held-back check failed: ` carrying git's message. Epics are unaffected, and without
+`cfg.modelEndpoint` nothing changes: the remote is not asked and `run.json` has no `skipped` key.
+`schemas/run.schema.json` declares the optional root `skipped`. The frozen suite is
+`tests/acceptance/repo-ku6/`. Still unbuilt from the sequence: the skipped-task block
+(`repo-1bm`) and the storage tool (`repo-h6w`, `repo-nb4`).
 
 **Held-back tests, step five of nine (`repo-lh4`, 2026-12-14):** the held-back verdict is now
 **visible in the two artifacts a human opens**, so the fixed Beads sentence written by the step
@@ -40,8 +56,8 @@ seventh section on its own synthetic manifest, and `tests/unit/pr-body.test.js` 
 section. Both were proven **red without the work**: dropping the pass line, moving it below the
 evidence block, dropping the trim, drawing an empty fence for an absent output, dropping the
 reason code, and each of the two pass-through links in turn — eight mutations, every one caught.
-Still unbuilt from the sequence: the skipped-task block (`repo-1bm`), the storage tool
-(`repo-h6w`, `repo-nb4`) and the endpoint-mode requirement (`repo-ku6`).
+Still unbuilt from the sequence: the skipped-task block (`repo-1bm`) and the storage tool
+(`repo-h6w`, `repo-nb4`).
 
 **Held-back tests, step three of nine (`repo-6c0`, 2026-12-10):** the two steps below built
 `runHeldBack` and left it **unreachable from the runner**; it is wired in now, and the
@@ -81,7 +97,7 @@ fixed sentence points at were unbuilt when this step shipped and are built now (
 above); for the interval between the two, the detail of an override is in
 `runs/<runId>/run.json` (`heldBack.output` on the task's row) and the override itself is in
 the run log. Still unbuilt: the skipped-task block (`repo-1bm`), the storage tool
-(`repo-h6w`, `repo-nb4`) and the endpoint-mode requirement (`repo-ku6`). The frozen suite is
+(`repo-h6w`, `repo-nb4`). The frozen suite is
 `tests/acceptance/repo-6c0/` (187 checks across two files, driving the real `runOneTask` with
 the real `runner/heldback.js` against a throwaway bare remote); it adds no
 `scripts/test-*.sh`, so the Docker-free count is unchanged.
@@ -126,8 +142,7 @@ asked never yields `absent` and never yields `pass`. The `--no-local` clone that
 carry the held-back commit has since landed too (`repo-7sa`, merged — this paragraph said
 `runner/workspace.js` still clones plainly, and it no longer does). Also still
 unbuilt from the sequence: the storage tool (`repo-h6w`,
-`repo-nb4`), the endpoint-mode requirement (`repo-ku6`) and the report and PR text
-(`repo-1bm`, `repo-lh4`). The new Docker-free suite is `scripts/test-heldback.sh`; what it
+`repo-nb4`) and the skipped-task block (`repo-1bm`). The new Docker-free suite is `scripts/test-heldback.sh`; what it
 proves beyond the frozen tests, and the eight mutations run against both, are under
 **Test suites** below.
 

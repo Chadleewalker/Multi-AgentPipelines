@@ -296,7 +296,13 @@ host-and-port pair** — the model endpoint the run config named — and the Ant
 move into the refused box with everything else (DESIGN.md §4.8, "Endpoint mode";
 change-log row `model-endpoint`). The arrows are otherwise identical: a run is in default
 mode or in endpoint mode, decided once by the presence of one config key, and the two
-routes are never combined, so there is only ever one allowed arrow out of `PX`. The
+routes are never combined, so there is only ever one allowed arrow out of `PX`. Endpoint mode also changes which tasks run at all: before the first container starts the
+host asks the remote once which `refs/pipeline/heldback/<id>` exist and skips ready tasks with
+none, naming them in `run.json` (`skipped`) and the log; a remote that cannot be asked skips
+all of them. This is the endpoint-mode requirement (DESIGN.md §4.4, change-log row
+`held-back-tests`), and it does not apply in default mode.
+
+The
 replacement is mechanical rather than structural: the proxy image is unchanged and still
 shared, and the rule text for that one pair is generated on the host at run start
 (`scripts/proxy-rules.js`) under the git-ignored `runs/` and bind-mounted at

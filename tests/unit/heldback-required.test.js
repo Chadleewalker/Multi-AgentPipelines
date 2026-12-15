@@ -25,7 +25,7 @@ spawnSync('git', ['init', '--bare', '-b', 'main', bare], { stdio: 'ignore' });
 const work = path.join(tmp, 'work');
 fs.mkdirSync(work);
 spawnSync('git', ['init', '-b', 'main', work], { stdio: 'ignore' });
-spawnSync('git', ['-C', work, 'config', 'user.email', 't@t.com'], { stdio: 'ignore' });
+spawnSync('git', ['-C', work, 'config', 'user.email', 't@example.invalid'], { stdio: 'ignore' });
 spawnSync('git', ['-C', work, 'config', 'user.name', 't'], { stdio: 'ignore' });
 fs.writeFileSync(path.join(work, 'README.md'), 'hi');
 spawnSync('git', ['-C', work, 'add', 'README.md'], { stdio: 'ignore' });
