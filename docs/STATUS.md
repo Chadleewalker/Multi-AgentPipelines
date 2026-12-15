@@ -8,6 +8,65 @@ _Last updated: 2026-12-15_
 
 ## Where things stand
 
+**Held-back tests, step eight of nine (`repo-h6w`, 2026-12-15): a planning session can put a
+held-back set where the runner looks for it.** Every step below this one consumes
+`refs/pipeline/heldback/<id>` — fetches it, requires it, runs it, reports on it. Nothing wrote
+it. `node scripts/heldback.js store --repo <target> --issue <id> --from <dir>` now does, and it
+is the first tool under `scripts/` that writes to a target project rather than reading the
+corpus.
+
+It reads every regular file under `<dir>`, hashes each one with `git hash-object --stdin`,
+assembles the trees with `git mktree`, and commits with `git commit-tree`. **No index and no
+checkout anywhere in that path**, which is the whole point: the standard target in the fixtures
+has `core.autocrlf=true` and a committed `.gitattributes`, and a set that reached the commit
+through either of those would arrive with its line endings rewritten and would then fail a branch
+that is correct. The verdict would read as the task's failure, months later, with nothing
+anywhere saying why. Three more decisions carry the same kind of weight. Every file entry is
+mode `100644`, the executable ones included — the set is read by the verifier, never executed
+from the tree, so a mode that varied with the planning host's filesystem would change the
+commit's SHA for a reason that has nothing to do with the set. The identity is the target's
+`user.name` and `user.email` when **both** are set and `pipeline <pipeline@localhost>` otherwise
+(half an identity is not an identity, and git would invent the other half from the host), while
+the four `GIT_AUTHOR_*`/`GIT_COMMITTER_*` variables are **overridden rather than inherited**, so
+whatever shell or runner invoked the tool cannot sign its name to a planning artefact.
+`GIT_AUTHOR_DATE` and `GIT_COMMITTER_DATE` *are* honoured, which is what lets a test compute the
+commit's SHA beforehand from the bytes, the paths, the id and the identity alone — and so what
+lets the frozen suite check the SHA against its own arithmetic instead of against the tool's
+answer.
+
+**`origin` is written first and the target's own ref only after that push has succeeded.** Both
+sides therefore end with the same SHA or neither side has the ref at all; a target left claiming
+a set no one else can fetch is the one failure mode that would be invisible until a run needed
+it. A rejected push exits 2 with the reason on standard error and no `stored:` line. The commit
+is parentless and lives under a ref, never on a branch, so an ordinary clone of `origin` does not
+carry it (that is `repo-7sa`'s `--no-local`) and fetching the ref by name does. Nothing else in
+the target moves: no branch, no tag, not the index, no working-tree file, and no `tests/heldback`
+folder on disk. The id is gated by the exported `isSafeIssueId` — 1 to 64 characters,
+`^[a-z0-9]+(?:[._-][a-z0-9]+)*$`, never ending in `.lock` — because git's own
+`check-ref-format` accepts all five of the fixtures' rejected ids, so only the tool's rule can
+stop them.
+
+The frozen suite is `tests/acceptance/repo-h6w/` (116 checks) and the new Docker-free suite is
+`scripts/test-heldback-store.sh` (195 checks in `tests/unit/heldback-store.test.js`, 16 `PASS`
+lines in the wrapper). Fifteen mutations were run against both before shipping; thirteen reddened
+both suites, and the two that did not are worth recording. Building a tree path with `path.sep`
+instead of a literal `/` is **unobservable on Linux**, where the host separator already is `/` —
+the spec marked it `[untested]` for that reason, the Windows half of the sweep is where the
+behavioural check can see it, and a structural check (the conversion exists *and* every collected
+path goes through it) is what covers it in a container. Collecting non-regular directory entries
+changes nothing for any of these fixtures either, because the only entry kind that would show it
+is a symbolic link, which this task's spec hands to the step above.
+
+**Still unbuilt when this step shipped:** what happens when the ref already exists, the
+`--replace` option, the rest of the refusals (a missing `--repo` among them) and symbolic links
+under `<dir>` — all of it belongs to the ninth step, which also owns whether the remaining
+"could not run" cases keep exit 2. Nothing here depends on that choice: this suite pins the two
+codes the spec fixes (0 and 2) and, for the cases the ninth step defines, asserts only that
+`main` returns a non-zero *number* and creates nothing. And `CLAUDE.md`'s own roster of
+Docker-free suites does not mention `test-heldback-store.sh`: it is outside this task's allowed
+files, so the count there is one short, and it is the roster a future container reads to decide
+whether it may run a suite at all.
+
 **Held-back tests, step seven of nine (`repo-1bm`, 2026-12-15): the run report names the tasks
 the run did not launch.** The step above decided that a ready task with no held-back set is
 skipped in endpoint mode, and wrote those tasks to `run.json`'s root `skipped` array and to the
@@ -1994,10 +2053,10 @@ design's central bet, and it is the first day it paid out repeatedly.
 
 ## Test suites
 
-All but twenty-three drive real Docker and share one network, so they must never run
+All but twenty-four drive real Docker and share one network, so they must never run
 concurrently
 (`test-runner-memory.sh`, `test-changelog.sh`, `test-sanitize.sh`, `test-heldback.sh`,
-`test-heldback-required.sh`,
+`test-heldback-required.sh`, `test-heldback-store.sh`,
 `test-agent-hooks.sh`, `test-network-names.sh`, `test-proxy-rules.sh`,
 `test-model-endpoint.sh`, `test-lock.sh`,
 `test-sweep-hygiene.sh`, `test-concurrency.sh`, `test-pause-gate.sh`,
@@ -2063,9 +2122,10 @@ editing the sweep. Flags: `--list`, `--only <substr>`, `--skip <substr>`, `--fai
 | `scripts/test-workspace-no-local.sh` | a task workspace never contains the held-back commit (change-log row `held-back-tests`) — against a plain-folder-path remote holding a commit under `refs/pipeline/heldback/<id>`, the commit and its test blob absent while a default clone of the same remote still carries both, no `refs/pipeline/` ref and no borrowed alternate object store, and preparation otherwise unchanged (returned fields, the tag, forced LF under a hostile global `autocrlf`, `.run/issue.md`, the `.run/` exclusion, the `-r2` suffix) |
 | `scripts/test-uninstall-write-protection.sh` | retired host-hook removal preserves unrelated settings, backs up the exact before bytes, refuses ambiguous layouts and drift, and supports recovery |
 | `scripts/test-heldback-required.sh` | the endpoint-mode held-back requirement (change-log row `held-back-tests`, task `repo-ku6`) — `runner/heldback-required.js` and `runQueue`: which refs count against both decoys (the tail-matching branch and the neighbouring id), a failed check kept distinct from an empty answer, the query time bound proven by a stand-in that *answers* after twenty seconds rather than hanging, and, through the real `runQueue`, that a skipped task is left alone (no Beads call names it, `bd memories` is called once per task that *ran*, and its skip line is the only log entry traced to it), that the queue-summary line still lists it, that `skipped` is absent rather than empty when nothing was skipped, that default mode asks the remote nothing, and that git's message reaches neither `run.json` nor `report.md` |
+| `scripts/test-heldback-store.sh` | the planning-side held-back store (change-log row `held-back-tests`, task `repo-h6w`) — `scripts/heldback.js`: the commit's SHA against the suite's own arithmetic rather than the tool's answer, mode `100644` for a source file the host marked executable, byte fidelity against a target configured with `core.autocrlf=true` *and* a `.gitattributes` declaring every path `text eol=crlf` (with the control that proves the same bytes **do** change when added through that target's index, so "unchanged" is a property of the tool and not of git), forward-slash tree paths three folders deep and sorted by the byte order of the full path, empty folders at every depth leaving nothing, the identity rule in all four states with a wrong `GIT_AUTHOR_*` planted on every run, the refusals each paired with an authorised control through the same entry point, a rejected push leaving the ref on neither side while an earlier stored set survives, that the target's HEAD/branches/tags/index/status/working tree are byte-identical before and after, and that the second clone the tool was *started in* gains neither the ref nor the commit |
 | `scripts/test-heldback.sh` | the host-side held-back runner (change-log row `held-back-tests`) — an exactly-matched ref against its near misses, a blob-level export that survives a tree demanding CRLF, the held-back prefix stripped with the neighbouring id excluded, the fork point's `verifyCommand`, both streams in one untrimmed 1500-character tail, the four credentials deleted from Docker's environment, and the task workspace unchanged; and since `repo-13o` the no-verdict half — each of the eight reason codes with its exact key set, a container that did not start, the time cap and the one `docker kill` it issues, that it always resolves, and both folders gone with `ws.dir` untouched |
 
-**`scripts/test-runner-memory.sh` is one of the twenty-three suites that need no Docker**
+**`scripts/test-runner-memory.sh` is one of the twenty-four suites that need no Docker**
 (repo-dhp): it
 drives both §3.6 memory channels plus the `shouldFileMemory` outcome gate through the
 `PIPELINE_BD_CMD` seam, so it runs anywhere — including inside a task container, where
@@ -2342,8 +2402,18 @@ blob, immune to autocrlf) unioned with `git status --porcelain` for the rest (wh
 through git's own eol filters), never a worktree `git diff` that reports every file on a
 CRLF checkout (§3.6 CRLF rule).
 
-**`scripts/test-heldback-required.sh` is the newest Docker-free suite** (change-log row
-`held-back-tests`, task `repo-ku6`): it covers `runner/heldback-required.js` and
+**`scripts/test-heldback-store.sh` is the newest Docker-free suite** (change-log row
+`held-back-tests`, task `repo-h6w`): it covers `scripts/heldback.js`, the planning-time step that
+stores a held-back set and publishes it to `origin` — the other end of everything the two
+paragraphs below consume. It needs node and git only and builds throwaway repository pairs under
+the OS temp directory, so it runs inside a task container; the tool is always driven as a child
+process from a working directory that is **not** the target, which is the fixture a tool reading
+the working directory in place of `--repo` would have written to. See the step-eight entry at the
+top for the fifteen mutations it was proven against and for the two that no fixture on a Linux
+host can see.
+
+**`scripts/test-heldback-required.sh` was the newest Docker-free suite before it** (change-log
+row `held-back-tests`, task `repo-ku6`): it covers `runner/heldback-required.js` and
 `runner/run.js`'s `runQueue` — the endpoint-mode requirement that a ready task have a held-back
 set on the remote before it is launched at all. It needs node and git only, builds throwaway
 bare repositories under the OS temp directory, and drives the real `runQueue` with Beads, the
