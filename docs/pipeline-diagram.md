@@ -23,7 +23,7 @@ flowchart TB
   F -->|"needs changes"| B
   F -->|"approved"| G["Freeze — tests committed<br/>to the integration branch"]
   G --> H[("Beads issue = the task spec")]
-  H --> I["Runner drains the ready queue<br/>epics skipped · priority, then FIFO"]
+  H --> I["Runner drains the ready queue<br/>epics skipped · priority, then FIFO<br/>endpoint mode: no held-back set, not launched"]
   I --> J["One fresh container per task<br/>1 at a time by default · up to 3 with the knob"]
   J --> K["Run report + pull requests<br/>ordered by scrutiny needed"]
   K --> L{"Merge, or send back"}
@@ -246,6 +246,18 @@ and never closes it when they close, so the runner filters ready entries typed `
 before the loop and names them in its queue-summary line — skipped, but never silently
 (§3.1, §4.12).
 
+In **endpoint mode** a second population never enters it either. Before the first container
+starts, the runner asks the remote ONCE which refs exist under `refs/pipeline/heldback/`,
+and a ready task the answer does not name is not launched (§4.4, change-log row
+`held-back-tests`). There are two reasons it can carry and the difference between them is an
+answer versus no answer — the remote advertises no set for this issue, or the remote could
+not be asked at all — and git's own message about the second goes to the run log alone.
+Either way the task is **left exactly as it was**: no Beads call names it, no workspace is
+prepared for it, no container starts for it, and the issue stays `open` for the next run. It
+is named once in the run log and once in the manifest's root `skipped` array, in ready-queue
+order, and has no row in `tasks` — so skipping one is visible without being mistaken for an
+outcome, and never stops the tasks after it. Default mode asks nothing and skips nothing.
+
 ## Where the walls are
 
 The container holds exactly one credential and cannot reach a git host. Everything
@@ -400,6 +412,12 @@ case-insensitive to every resolver; the words around a replacement keep their ow
 manifest, the report and the run log are *not* scrubbed — they stay on the host under the
 git-ignored `runs/` — and neither are the files the agent committed, which a reviewer reads
 in the branch itself.
+
+What endpoint mode *does* change about the loop is **which tasks reach this table at all**: a
+ready task with no held-back set on the remote is never launched, so it has no row here and
+no outcome, only an entry in the manifest's root `skipped` array (§4.4, change-log row
+`held-back-tests`; the paragraph under the Beads state diagram above). That is a decision
+taken before the first container starts, not a cell of this table.
 
 
 ### Host success evidence (2026-10-27)

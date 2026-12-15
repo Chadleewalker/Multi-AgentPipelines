@@ -4,9 +4,69 @@ Where the build actually is. Update this when something changes — it is the fi
 session reads to pick up the thread, and unlike a machine-local memory folder it travels
 with the repo.
 
-_Last updated: 2026-12-14_
+_Last updated: 2026-12-15_
 
 ## Where things stand
+
+**Held-back tests, step six of nine (`repo-ku6`, 2026-12-15): in endpoint mode a held-back set
+is now a precondition for launching at all.** Two things landed together, and the first is what
+made the second testable.
+
+*The extraction.* The stretch of `main()` from reading the ready queue to writing the report is
+now `runQueue(cfg, log, token, gate, startedAt)`, exported from `runner/run.js` and defined just
+above `main()`. `main()` builds the pause gate and calls it; on `{ ok: false, error }` — the one
+case, an unreadable ready queue — it tears the network down and exits 1 exactly as before, and
+on `{ ok: true, manifest, reportFile }` it tears the network down and logs `run finished`. Two
+rules travel with the split and are pinned on the source text, because they are what makes the
+loop reachable at all: `runQueue` never calls `process.exit` (it *resolves*; what an unreadable
+queue costs the process is `main()`'s decision) and it never touches the network scripts, which
+reach Docker by name with no seam. `main()` itself stays untestable — it sits behind the
+credential gate and the Docker preflight, neither of which has a seam — so the frozen suite
+holds only a weak check of its text and the proof of behaviour is an interactive run. Everything
+*below* it is now drivable by a Docker-free suite, which is the whole point: `drainQueue`,
+`executeTask` and `runOneTask` are still exported and still behave identically.
+
+*The requirement.* In endpoint mode (`cfg.modelEndpoint` present), after the ready queue is read
+and **before any task starts**, `runQueue` asks the remote **once** which refs exist under
+`refs/pipeline/heldback/`. The question is the new `runner/heldback-required.js`
+(`listHeldBackIds(remote, timeoutMs)`, `HELDBACK_QUERY_TIMEOUT_MS` = 60000). A ready task the
+answer does not name — compared exactly — is not launched, with the reason
+`no held-back tests; required in endpoint mode`; when the check itself failed, every ready task
+is skipped with `held-back check failed; required in endpoint mode`. A skipped task is **left
+exactly as it was**: no Beads call names it, no workspace is prepared for it, no container
+starts for it, and the issue stays `open` for the next run. It is named once in the log (one
+error-level line traced to that issue) and once in the manifest's new root `skipped` array, in
+ready-queue order, with no row in `tasks`; `schemas/run.schema.json` declares it, optional and
+closed, so a default-mode manifest and one written before the requirement existed read
+identically. Skipping one never stops the tasks after it. Epics are unaffected. Default mode
+asks nothing and skips nothing.
+
+Four decisions in it are the ones a future edit will be tempted to undo, and each is held by a
+fixture that is green without it:
+
+- **A failed check is not an empty list.** `listHeldBackIds` returns two shapes on purpose. A
+  remote that cannot be asked has said *nothing*; read as "this project holds back nothing" it
+  skips every task for the wrong reason and still produces a perfectly plausible manifest. The
+  discriminating fixture is the one that looks redundant beside the empty-answer fixture.
+- **The question is bounded, and an unbounded build does not hang — it *answers*.** The fixture's
+  stand-in `git` sleeps twenty seconds on `ls-remote` and then exits 0 with no output, which an
+  unbounded build reads as `ok: true` with an empty list. No elapsed time is asserted anywhere.
+  `spawnSync` reports a bound it enforced as status `null` with empty output (`repo-sls`), which
+  is why the timed-out case is named explicitly rather than folded into "exit status not zero".
+- **Which refs count.** The prefix is matched on the **full** ref name. git lists the branch
+  `refs/heads/refs/pipeline/heldback/app-2` for the same pattern, and `refs/pipeline/heldback/app-20`
+  is a *different issue's* set; a tail match counts the first as app-2's and a prefix match hands
+  it the second. Both decoys are in the fixture (`repo-gvm-note-2`, one layer up).
+- **git's own message goes to the run log alone.** It names the remote and whatever the transport
+  had to say about this host's plumbing, and neither the manifest nor the report is the place for
+  a third party's words about that.
+
+`runOneTask` deliberately does **not** make this check: the earlier frozen suites call it in
+endpoint mode against a remote with no held-back ref and require it to run the container, and the
+requirement is a *queue admission* decision taken once, not a per-task one. `runner/queue.js` and
+`runner/report.js` are unchanged — showing `skipped` in the run report is still unbuilt. The new
+Docker-free suite is `scripts/test-heldback-required.sh`; what it covers and the three mutations
+run against it are under **Test suites** below.
 
 **Held-back tests, step five of nine (`repo-lh4`, 2026-12-14):** the held-back verdict is now
 **visible in the two artifacts a human opens**, so the fixed Beads sentence written by the step
@@ -40,8 +100,9 @@ seventh section on its own synthetic manifest, and `tests/unit/pr-body.test.js` 
 section. Both were proven **red without the work**: dropping the pass line, moving it below the
 evidence block, dropping the trim, drawing an empty fence for an absent output, dropping the
 reason code, and each of the two pass-through links in turn — eight mutations, every one caught.
-Still unbuilt from the sequence: the skipped-task block (`repo-1bm`), the storage tool
-(`repo-h6w`, `repo-nb4`) and the endpoint-mode requirement (`repo-ku6`).
+Still unbuilt from the sequence when this step shipped: the skipped-task block (`repo-1bm`),
+the storage tool (`repo-h6w`, `repo-nb4`) and the endpoint-mode requirement (`repo-ku6`) — the
+last of those has since landed, see the entry at the top.
 
 **Held-back tests, step three of nine (`repo-6c0`, 2026-12-10):** the two steps below built
 `runHeldBack` and left it **unreachable from the runner**; it is wired in now, and the
@@ -80,8 +141,9 @@ unpushed. Silence from the remote is not evidence of absence. The report and PR 
 fixed sentence points at were unbuilt when this step shipped and are built now (`repo-lh4`,
 above); for the interval between the two, the detail of an override is in
 `runs/<runId>/run.json` (`heldBack.output` on the task's row) and the override itself is in
-the run log. Still unbuilt: the skipped-task block (`repo-1bm`), the storage tool
-(`repo-h6w`, `repo-nb4`) and the endpoint-mode requirement (`repo-ku6`). The frozen suite is
+the run log. Still unbuilt when this step shipped: the skipped-task block (`repo-1bm`), the
+storage tool (`repo-h6w`, `repo-nb4`) and the endpoint-mode requirement (`repo-ku6`) — the last
+of those has since landed, see the entry at the top. The frozen suite is
 `tests/acceptance/repo-6c0/` (187 checks across two files, driving the real `runOneTask` with
 the real `runner/heldback.js` against a throwaway bare remote); it adds no
 `scripts/test-*.sh`, so the Docker-free count is unchanged.
@@ -126,8 +188,9 @@ asked never yields `absent` and never yields `pass`. The `--no-local` clone that
 carry the held-back commit has since landed too (`repo-7sa`, merged — this paragraph said
 `runner/workspace.js` still clones plainly, and it no longer does). Also still
 unbuilt from the sequence: the storage tool (`repo-h6w`,
-`repo-nb4`), the endpoint-mode requirement (`repo-ku6`) and the report and PR text
-(`repo-1bm`, `repo-lh4`). The new Docker-free suite is `scripts/test-heldback.sh`; what it
+`repo-nb4`) and the report and PR text
+(`repo-1bm`, `repo-lh4`) — the endpoint-mode requirement (`repo-ku6`) has since landed, see the
+entry at the top. The new Docker-free suite is `scripts/test-heldback.sh`; what it
 proves beyond the frozen tests, and the eight mutations run against both, are under
 **Test suites** below.
 
@@ -1870,9 +1933,10 @@ design's central bet, and it is the first day it paid out repeatedly.
 
 ## Test suites
 
-All but twenty-two drive real Docker and share one network, so they must never run
+All but twenty-three drive real Docker and share one network, so they must never run
 concurrently
 (`test-runner-memory.sh`, `test-changelog.sh`, `test-sanitize.sh`, `test-heldback.sh`,
+`test-heldback-required.sh`,
 `test-agent-hooks.sh`, `test-network-names.sh`, `test-proxy-rules.sh`,
 `test-model-endpoint.sh`, `test-lock.sh`,
 `test-sweep-hygiene.sh`, `test-concurrency.sh`, `test-pause-gate.sh`,
@@ -1937,9 +2001,10 @@ editing the sweep. Flags: `--list`, `--only <substr>`, `--skip <substr>`, `--fai
 | `scripts/test-workspace-cleanup.sh` | runner clone cleanup on setup failure, task completion, and error; explicit keep behavior; PR verifier task and fork-point worktree cleanup |
 | `scripts/test-workspace-no-local.sh` | a task workspace never contains the held-back commit (change-log row `held-back-tests`) — against a plain-folder-path remote holding a commit under `refs/pipeline/heldback/<id>`, the commit and its test blob absent while a default clone of the same remote still carries both, no `refs/pipeline/` ref and no borrowed alternate object store, and preparation otherwise unchanged (returned fields, the tag, forced LF under a hostile global `autocrlf`, `.run/issue.md`, the `.run/` exclusion, the `-r2` suffix) |
 | `scripts/test-uninstall-write-protection.sh` | retired host-hook removal preserves unrelated settings, backs up the exact before bytes, refuses ambiguous layouts and drift, and supports recovery |
+| `scripts/test-heldback-required.sh` | the endpoint-mode held-back requirement (change-log row `held-back-tests`, task `repo-ku6`) — `runner/heldback-required.js` and `runQueue`: which refs count against both decoys (the tail-matching branch and the neighbouring id), a failed check kept distinct from an empty answer, the query time bound proven by a stand-in that *answers* after twenty seconds rather than hanging, and, through the real `runQueue`, that a skipped task is left alone (no Beads call names it, `bd memories` is called once per task that *ran*, and its skip line is the only log entry traced to it), that the queue-summary line still lists it, that `skipped` is absent rather than empty when nothing was skipped, that default mode asks the remote nothing, and that git's message reaches neither `run.json` nor `report.md` |
 | `scripts/test-heldback.sh` | the host-side held-back runner (change-log row `held-back-tests`) — an exactly-matched ref against its near misses, a blob-level export that survives a tree demanding CRLF, the held-back prefix stripped with the neighbouring id excluded, the fork point's `verifyCommand`, both streams in one untrimmed 1500-character tail, the four credentials deleted from Docker's environment, and the task workspace unchanged; and since `repo-13o` the no-verdict half — each of the eight reason codes with its exact key set, a container that did not start, the time cap and the one `docker kill` it issues, that it always resolves, and both folders gone with `ws.dir` untouched |
 
-**`scripts/test-runner-memory.sh` is one of the twenty-two suites that need no Docker**
+**`scripts/test-runner-memory.sh` is one of the twenty-three suites that need no Docker**
 (repo-dhp): it
 drives both §3.6 memory channels plus the `shouldFileMemory` outcome gate through the
 `PIPELINE_BD_CMD` seam, so it runs anywhere — including inside a task container, where
@@ -2216,8 +2281,24 @@ blob, immune to autocrlf) unioned with `git status --porcelain` for the rest (wh
 through git's own eol filters), never a worktree `git diff` that reports every file on a
 CRLF checkout (§3.6 CRLF rule).
 
-**`scripts/test-heldback.sh` is the newest Docker-free suite** (change-log row
-`held-back-tests`, task `repo-gvm`): it covers `runner/heldback.js`, the host step that runs
+**`scripts/test-heldback-required.sh` is the newest Docker-free suite** (change-log row
+`held-back-tests`, task `repo-ku6`): it covers `runner/heldback-required.js` and
+`runner/run.js`'s `runQueue` — the endpoint-mode requirement that a ready task have a held-back
+set on the remote before it is launched at all. It needs node and git only, builds throwaway
+bare repositories under the OS temp directory, and drives the real `runQueue` with Beads, the
+task container, the forge and `docker image inspect` behind the `PIPELINE_BD_CMD`,
+`PIPELINE_EXEC_STUB`, `PIPELINE_GH_CMD` and `PIPELINE_DOCKER_CMD` seams, so it touches neither
+this repo's tree nor its `workspaces/` and `runs/` trees and runs inside a task container. Three
+mutations were run against it before it shipped, each reddening exactly the checks that argue
+for the decision it undoes: dropping the `spawnSync` timeout turns the bound's two checks red
+(and nothing else — the stand-in answers, it does not hang), matching the ref prefix anywhere in
+the name instead of at its start turns the two decoy checks red plus five more that watch which
+tasks launched, and reading a failed check as an empty list turns the "not the no-tests reason"
+check red. The frozen `tests/acceptance/repo-ku6/` is the per-task gate and is never re-run; this
+suite is the ongoing coverage.
+
+**`scripts/test-heldback.sh`** (change-log row
+`held-back-tests`, task `repo-gvm`) covers `runner/heldback.js`, the host step that runs
 a task's held-back set against the branch the container produced (§3.1, §4.4). It needs node
 and git only — every case builds throwaway repositories under the OS temp directory and
 replaces Docker with a recording stub through `PIPELINE_DOCKER_CMD`, so it touches neither
