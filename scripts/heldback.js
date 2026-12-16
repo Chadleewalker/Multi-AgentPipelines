@@ -149,18 +149,24 @@ function git(args, opts = {}) {
 // simply disappears — git has no way to represent an empty directory in a tree anyway.
 const toTreePath = (p) => p.split(path.sep).join('/').replace(/\\/g, '/');
 
-function collectFiles(dir) {
+function scanFiles(dir) {
   const files = [];
+  let symlink = null;
   (function walk(abs, rel) {
     const entries = fs.readdirSync(abs, { withFileTypes: true });
     for (const entry of entries) {
       const childAbs = path.join(abs, entry.name);
-      const childRel = rel === '' ? entry.name : `${rel}/${entry.name}`;
-      if (entry.isDirectory()) walk(childAbs, childRel);
-      else if (entry.isFile()) files.push({ rel: toTreePath(childRel), abs: childAbs });
+      const childRel = rel === '' ? entry.name : rel + '/' + entry.name;
+      if (entry.isSymbolicLink()) {
+        if (symlink === null) symlink = toTreePath(childRel);
+      } else if (entry.isDirectory()) {
+        walk(childAbs, childRel);
+      } else if (entry.isFile()) {
+        files.push({ rel: toTreePath(childRel), abs: childAbs });
+      }
     }
   }(dir, ''));
-  return files;
+  return { files: files, symlink: symlink };
 }
 
 // ---- the commit -----------------------------------------------------------------------------
@@ -242,87 +248,218 @@ function writeCommit(repo, treeId, issueId, identity) {
 // ---- store ------------------------------------------------------------------------------
 function store(opts) {
   const { repo, issueId, from } = opts;
+  const replace = opts.replace === true;
 
   if (!isSafeIssueId(issueId)) {
-    return fail(`could not run: ${JSON.stringify(issueId)} is not a safe issue id `
+    return fail('could not run: ' + JSON.stringify(issueId) + ' is not a safe issue id '
       + '(1 to 64 characters, lower-case alphanumeric runs joined by single . _ or - separators, '
       + 'and not ending in .lock)');
   }
 
   const repoDir = path.resolve(repo);
   const fromDir = path.resolve(from);
-  const ref = `${REF_PREFIX}${issueId}`;
+  const ref = REF_PREFIX + issueId;
 
+  // ---- could not run: the target and origin ---------------------------------------------
   const isRepo = git(['-C', repoDir, 'rev-parse', '--git-dir']);
-  if (!isRepo.ok) return fail(`could not run: ${repoDir} is not a git repository (${isRepo.why})`);
+  if (!isRepo.ok) return fail('could not run: ' + repoDir + ' is not a git repository (' + isRepo.why + ')');
 
-  let files;
-  try {
-    const stat = fs.statSync(fromDir);
-    if (!stat.isDirectory()) return fail(`could not run: ${fromDir} is not a folder`);
-    files = collectFiles(fromDir);
-  } catch (e) {
-    return fail(`could not run: cannot read ${fromDir} (${e && e.message})`);
+  const urlRes = git(['-C', repoDir, 'config', '--get', 'remote.origin.url']);
+  if (!urlRes.ok || urlRes.stdout.trim() === '') {
+    return fail('could not run: ' + repoDir + ' has no origin remote (' + urlRes.why + ')');
+  }
+  const originUrl = urlRes.stdout.trim();
+
+  const isHttp = /^[a-zA-Z][a-zA-Z0-9+.\-]*:\/\//.test(originUrl);
+  const isSsh = originUrl.startsWith('git@') || originUrl.startsWith('ssh://');
+  if (!isHttp && !isSsh) {
+    if (!fs.existsSync(originUrl)) return fail('could not run: origin path does not exist (' + originUrl + ')');
   }
 
-  // Every file is hashed as given. This writes loose objects into the target's object database
-  // and nothing more: no ref points at them until the push has succeeded, and an abandoned
-  // attempt leaves unreferenced objects that git's own housekeeping reclaims.
+  const sym = git(['-C', repoDir, 'ls-remote', '--symref', 'origin', 'HEAD']);
+  if (!sym.ok) return fail('could not run: could not read origin HEAD (' + sym.why + ')');
+  let defaultBranch = null;
+  for (const line of sym.stdout.split(/\r?\n/)) {
+    const m = /^ref:\s*(\S+)\s+HEAD\s*$/.exec(line.trim());
+    if (m) { defaultBranch = m[1]; break; }
+  }
+  if (!defaultBranch || defaultBranch.indexOf('refs/heads/') !== 0) {
+    return fail('could not run: origin HEAD names no branch');
+  }
+  const hasBranch = git(['-C', repoDir, 'ls-remote', 'origin', defaultBranch]);
+  if (!hasBranch.ok || hasBranch.stdout.trim() === '') {
+    return fail('could not run: origin does not hold ' + defaultBranch);
+  }
+
+  // ---- could not run: --from ------------------------------------------------------------
+  let stat;
+  try { stat = fs.statSync(fromDir); }
+  catch (e) { return fail('could not run: cannot read ' + fromDir + ' (' + (e && e.message) + ')'); }
+  if (!stat.isDirectory()) return fail('could not run: ' + fromDir + ' is not a folder');
+
+  const scan = scanFiles(fromDir);
+  if (scan.symlink) return fail('could not run: ' + fromDir + ' contains a symbolic link at ' + scan.symlink);
+  const files = scan.files;
+  if (files.length === 0) return fail('could not run: ' + fromDir + ' is empty');
+
+  // ---- refusals decided before storing ---------------------------------------------------
+  // 1. ref already exists
+  const targetHas = git(['-C', repoDir, 'rev-parse', '--verify', '--quiet', ref]).ok;
+  const originLs = git(['-C', repoDir, 'ls-remote', 'origin', ref]);
+  const originHas = originLs.ok && originLs.stdout.trim() !== '';
+
+  if (!replace && (targetHas || originHas)) {
+    const parts = [];
+    if (targetHas) parts.push('exists on local');
+    if (originHas) parts.push('exists on origin');
+    return refuse('refused: ' + ref + ' ' + parts.join(' and '));
+  }
+
+  // 2. tracked under tests/heldback/
+  let tracked = false;
+  const rHead = git(['-C', repoDir, 'ls-tree', '-r', '--name-only', 'HEAD', '--', 'tests/heldback']);
+  if (rHead.ok && rHead.stdout.trim() !== '') tracked = true;
+  if (!tracked) {
+    const rStaged = git(['-C', repoDir, 'ls-files', '--', 'tests/heldback']);
+    if (rStaged.ok && rStaged.stdout.trim() !== '') tracked = true;
+  }
+  if (!tracked) {
+    const branchShort = defaultBranch.replace(/^refs\/heads\//, '');
+    git(['-C', repoDir, 'fetch', '--quiet', '--no-tags', 'origin', branchShort]);
+    const rOrigin = git(['-C', repoDir, 'ls-tree', '-r', '--name-only', 'FETCH_HEAD', '--', 'tests/heldback']);
+    if (rOrigin.ok && rOrigin.stdout.trim() !== '') tracked = true;
+  }
+  if (tracked) return refuse('refused: tests/heldback/ is tracked');
+
+  // 3. --from inside tests/acceptance
+  const acceptDir = path.resolve(repoDir, 'tests', 'acceptance');
+  if (fromDir === acceptDir || fromDir.indexOf(acceptDir + path.sep) === 0) {
+    return refuse('refused: --from is inside tests/acceptance');
+  }
+
+  // ---- store itself (H6) -----------------------------------------------------------------
   for (const file of files) {
     let bytes;
-    try {
-      bytes = fs.readFileSync(file.abs);
-    } catch (e) {
-      return fail(`could not run: cannot read ${file.abs} (${e && e.message})`);
-    }
+    try { bytes = fs.readFileSync(file.abs); }
+    catch (e) { return fail('could not run: cannot read ' + file.abs + ' (' + (e && e.message) + ')'); }
     const r = git(['-C', repoDir, 'hash-object', '-w', '--stdin', '--no-filters'], { input: bytes });
-    if (!r.ok) return fail(`could not store ${file.rel}: ${r.why}`);
+    if (!r.ok) return fail('could not store ' + file.rel + ': ' + r.why);
     const id = r.stdout.trim();
-    if (!/^[0-9a-f]{40}$/.test(id)) return fail(`could not store ${file.rel}: git hash-object answered ${JSON.stringify(id)}`);
+    if (!/^[0-9a-f]{40}$/.test(id)) return fail('could not store ' + file.rel + ': git hash-object answered ' + JSON.stringify(id));
     file.id = id;
   }
 
   const tree = writeTree(repoDir, treeNodes(files, issueId));
-  if (!tree.ok) return fail(`could not assemble the tree: ${tree.why}`);
+  if (!tree.ok) return fail('could not assemble the tree: ' + tree.why);
 
   const commit = writeCommit(repoDir, tree.id, issueId, targetIdentity(repoDir));
-  if (!commit.ok) return fail(`could not create the commit: ${commit.why}`);
+  if (!commit.ok) return fail('could not create the commit: ' + commit.why);
 
-  // origin first. Pushing the commit by its id rather than through a local ref is what keeps the
-  // target untouched until the remote has accepted the set.
-  const push = git(['-C', repoDir, 'push', 'origin', `${commit.id}:${ref}`]);
+  // push
+  const needForce = replace && originHas;
+  const pushArgs = ['push'];
+  if (needForce) pushArgs.push('--force');
+  pushArgs.push('origin', commit.id + ':' + ref);
+  const push = git(['-C', repoDir].concat(pushArgs));
   if (!push.ok) {
-    return fail(`origin rejected the push of ${ref}: ${push.why}`);
+    return fail('origin rejected the push of ' + ref + ': ' + push.why);
   }
 
   const update = git(['-C', repoDir, 'update-ref', ref, commit.id]);
-  if (!update.ok) return fail(`origin holds ${ref} but the target's own ref could not be set: ${update.why}`);
+  if (!update.ok) return fail('origin holds ' + ref + ' but the target own ref could not be set: ' + update.why);
+
+  // ---- reachability check ----------------------------------------------------------------
+  const exposed = checkReachability(repoDir, commit.id);
+  if (exposed.length > 0) {
+    for (const line of exposed) err(line + '\n');
+    return 1;
+  }
 
   const treePaths = files
-    .map((f) => `${TREE_ROOT}/${issueId}/${f.rel}`)
+    .map((f) => TREE_ROOT + '/' + issueId + '/' + f.rel)
     .sort((a, b) => Buffer.compare(Buffer.from(a, 'utf8'), Buffer.from(b, 'utf8')));
 
-  out(`stored: ${ref}\n`
-    + `commit: ${commit.id}\n`
-    + `files: ${files.length}\n`
-    + treePaths.map((p) => `  ${p}\n`).join('')
+  out('stored: ' + ref + '\n'
+    + 'commit: ' + commit.id + '\n'
+    + 'files: ' + files.length + '\n'
+    + treePaths.map((p) => '  ' + p + '\n').join('')
     + 'pushed: origin\n');
   return 0;
 }
 
+function checkReachability(repoDir, commitId) {
+  const exposed = [];
+  git(['-C', repoDir, 'fetch', '--quiet', '--no-tags', 'origin']);
+
+  // origin refs
+  const ls = git(['-C', repoDir, 'ls-remote', 'origin']);
+  const peel = new Map();
+  const originEntries = [];
+  if (ls.ok) {
+    for (const line of ls.stdout.split(/\r?\n/)) {
+      if (line.trim() === '') continue;
+      const idx = line.indexOf('\t');
+      if (idx < 0) continue;
+      const sha = line.slice(0, idx).trim();
+      const name = line.slice(idx + 1).trim();
+      if (!/^[0-9a-f]{40}$/.test(sha)) continue;
+      if (name.indexOf('^{}') === name.length - 3 && name.length > 3) {
+        peel.set(name.slice(0, name.length - 3), sha);
+        continue;
+      }
+      if (name.indexOf('refs/heads/') !== 0 && name.indexOf('refs/tags/') !== 0) continue;
+      originEntries.push({ name: name, sha: sha });
+    }
+  }
+  for (const e of originEntries) {
+    const checkSha = peel.has(e.name) ? peel.get(e.name) : e.sha;
+    const mb = git(['-C', repoDir, 'merge-base', '--is-ancestor', commitId, checkSha]);
+    if (mb.status === 0) exposed.push('exposed: origin ' + e.name);
+  }
+
+  // local refs
+  const fr = git(['-C', repoDir, 'for-each-ref', '--format=%(refname) %(objectname) %(*objectname)', 'refs/heads', 'refs/tags', 'refs/remotes']);
+  if (fr.ok) {
+    for (const line of fr.stdout.split(/\r?\n/)) {
+      const parts = line.trim().split(/\s+/);
+      if (parts.length < 2) continue;
+      const name = parts[0];
+      const sha = parts[1];
+      const peeled = parts.length >= 3 ? parts[2] : '';
+      if (!/^[0-9a-f]{40}$/.test(sha)) continue;
+      if (name.indexOf('refs/heads/') !== 0 && name.indexOf('refs/tags/') !== 0 && name.indexOf('refs/remotes/') !== 0) continue;
+      const checkSha = peeled && /^[0-9a-f]{40}$/.test(peeled) ? peeled : sha;
+      const mb = git(['-C', repoDir, 'merge-base', '--is-ancestor', commitId, checkSha]);
+      if (mb.status === 0) exposed.push('exposed: local ' + name);
+    }
+  }
+  return exposed;
+}
+
+function refuse(message) {
+  err('heldback: ' + message + '\n');
+  return 1;
+}
+
+
 // ---- argv ---------------------------------------------------------------------------------
 const USAGE = 'usage: node scripts/heldback.js store --repo <target> --issue <id> --from <dir>';
 
-const OPTIONS = { '--repo': 'repo', '--issue': 'issueId', '--from': 'from' };
+const VALUE_OPTIONS = { '--repo': 'repo', '--issue': 'issueId', '--from': 'from' };
 
 function parseArgs(argv) {
   const opts = {};
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
-    const key = OPTIONS[arg];
-    if (!key) return { ok: false, why: `unknown argument ${JSON.stringify(arg)}` };
-    if (i + 1 >= argv.length) return { ok: false, why: `${arg} needs a value` };
-    if (opts[key] !== undefined) return { ok: false, why: `${arg} was given more than once` };
+    if (arg === '--replace') {
+      if (opts.replace) return { ok: false, why: '--replace was given more than once' };
+      opts.replace = true;
+      continue;
+    }
+    const key = VALUE_OPTIONS[arg];
+    if (!key) return { ok: false, why: 'unknown argument ' + JSON.stringify(arg) };
+    if (i + 1 >= argv.length) return { ok: false, why: arg + ' needs a value' };
+    if (opts[key] !== undefined) return { ok: false, why: arg + ' was given more than once' };
     opts[key] = argv[i + 1];
     i += 1;
   }
@@ -339,7 +476,7 @@ function main(argv) {
   if (!parsed.ok) return fail(`could not run: ${parsed.why}\n${USAGE}`);
   // --repo is required and the working directory is never used in its place: a planning session
   // is routinely run from the harness, not from the project it is planning for.
-  for (const [flag, key] of Object.entries(OPTIONS)) {
+  for (const [flag, key] of Object.entries(VALUE_OPTIONS)) {
     if (parsed.opts[key] === undefined) return fail(`could not run: ${flag} is required\n${USAGE}`);
   }
   return store(parsed.opts);

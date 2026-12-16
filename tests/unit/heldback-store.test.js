@@ -659,7 +659,7 @@ for (const [name, argv] of ${JSON.stringify([
     ['unsafe', ['store', '--repo', fx.target, '--issue', 'A-1', '--from', fx.dir]],
     ['no-command', []],
     ['unknown-command', ['fetch']],
-    ['unknown-flag', ['store', '--repo', fx.target, '--issue', 'repo-abc', '--from', fx.dir, '--replace']],
+    ['unknown-flag', ['store', '--repo', fx.target, '--issue', 'repo-abc', '--from', fx.dir, '--bogus']],
     ['missing-repo', ['store', '--issue', 'repo-abc', '--from', fx.dir]],
   ])}) {
   let v;
