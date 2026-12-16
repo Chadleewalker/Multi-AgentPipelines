@@ -79,7 +79,7 @@ on the shared base image, and `bd init` — [`PLANNING.md`](PLANNING.md) walks t
 | `pipeline/` | what runs *inside* a container: entrypoint, verifier, agent stubs |
 | `schemas/` | the three frozen contracts between separately-built components |
 | `docker/` | the pinned base image and the allowlist proxy sidecar |
-| `scripts/` | one test suite per build task, the end-to-end pass, the host-side readers — `audit-runs.js` joins every past run and prints one report, changing nothing — and the planning-time tools that write: `heldback.js store` puts a task's agent-invisible test set in the target and publishes it to `origin` under a ref |
+| `scripts/` | one test suite per build task, the end-to-end pass, the host-side readers — `audit-runs.js` joins every past run and prints one report, changing nothing — and the planning-time tools that write: `heldback.js store` puts a task's agent-invisible test set in the target and publishes it to `origin` under a ref, refuses a request that would leave the set readable from a branch, and tells you when the commit it just stored turns out to be reachable anyway |
 | `tests/` | `acceptance/` — per-task tests, frozen at approval; `unit/` — Docker-free suites |
 | `beads/` | the task-queue issue template |
 

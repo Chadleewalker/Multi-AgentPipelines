@@ -23,6 +23,12 @@
 # the control that proves the same bytes DO change when added through that target's index, so
 # "unchanged" is a property of the tool rather than of git.
 #
+# Sections S10 to S14 cover the safety checks and `--replace`: the ref already existing on either
+# side or both, a path under `tests/heldback/` being tracked, `--from` pointing inside the target's
+# own `tests/acceptance`, the reachability check that runs after the store, and the requests that
+# could not be run at all. Each is paired with an authorised control through the same entry point,
+# because every refusal in them is equally satisfied by a tool that refuses everything.
+#
 # It also carries the two things the frozen tests/acceptance/repo-h6w/ suite recorded as
 # `[untested]`: tree paths are forward-slash paths at any depth, which no Linux host can observe
 # because its own separator is already "/", and mode 100644 for a source file the host marked
@@ -84,10 +90,10 @@ fi
 # The count is the guard against a checker that silently stops asserting: a suite whose every
 # check vanished still exits 0.
 CHECKS="$(echo "$OUT" | grep -c '^ok - ')"
-if [ "$CHECKS" -ge 110 ]; then
+if [ "$CHECKS" -ge 380 ]; then
   pass "checker ran $CHECKS checks"
 else
-  fail "checker ran only $CHECKS checks (expected at least 110)"
+  fail "checker ran only $CHECKS checks (expected at least 380)"
 fi
 
 # Naming each section beats trusting the total. These are the sections a future edit is tempted
@@ -103,6 +109,11 @@ for S in \
   "S7:the refusals, each paired with an authorised control" \
   "S8:nothing else in the target is touched, and --repo is not the working directory" \
   "S9:main returns a number rather than ending the process" \
+  "S10:the ref already exists, each side named on its own, and --replace" \
+  "S11:tests/heldback/ tracked, including origin's default branch as origin holds it now" \
+  "S12:--from at, below and relatively inside the target's tests/acceptance" \
+  "S13:the reachability check, and that it creates no ref while making it" \
+  "S14:could not run, and its precedence over a refusal" \
 ; do
   ID="${S%%:*}"
   WHAT="${S#*:}"
@@ -126,6 +137,31 @@ if echo "$OUT" | grep -q '^ok - S7 control: a safe id stores into the same fixtu
   pass "the refusal section proved a safe id still stores"
 else
   fail "the refusal section ran without its authorised control"
+fi
+
+# The same argument, once per safety section. A tool that refused every request would satisfy
+# every refusal in S10 to S14 and nothing else; each control is the request that must still store,
+# through the same entry point and into the same fixture the refusal was decided in.
+for C in \
+  "S10 control: the first store into a clean fixture: exits 0" \
+  "S11 control: the file only on a non-default branch of origin still stores: exits 0" \
+  "S12 control: --from a folder outside the target with the same text in its path: exits 0" \
+  "S13 control: nothing reaches the commit: exits 0" \
+  "S14 control: a correct request into the same fixture: exits 0" \
+; do
+  if echo "$OUT" | grep -qF "ok - $C"; then
+    pass "the ${C%% *} refusals were proved against an authorised control"
+  else
+    fail "${C%% *} ran without its authorised control: refusing everything would satisfy it"
+  fi
+done
+
+# The one check in S13 that no frozen acceptance directory could make, and the reason the fetch
+# carries --refmap= and --no-tags: the check must answer its question without changing the answer.
+if echo "$OUT" | grep -qF 'ok - S13 origin has a branch whose history only contains the commit: the check created or moved no branch, tag or remote-tracking ref in the target'; then
+  pass "the reachability check fetched what it needed and created no ref doing it"
+else
+  fail "the reachability check was not proved to create no ref while fetching"
 fi
 
 if [ "$FAIL" -eq 0 ]; then
