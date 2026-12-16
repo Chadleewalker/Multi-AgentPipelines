@@ -4,9 +4,76 @@ Where the build actually is. Update this when something changes — it is the fi
 session reads to pick up the thread, and unlike a machine-local memory folder it travels
 with the repo.
 
-_Last updated: 2026-12-15_
+_Last updated: 2026-12-16_
 
 ## Where things stand
+
+**Held-back tests, step nine of nine (`repo-nb4`, 2026-12-16): the storage tool refuses the
+requests that would publish a set the agent can read.** The step below this one could store a set
+correctly; it could also store one into a repository that already held that ref, out of a folder
+that was really the task's visible suite, or onto a commit a branch already reached — and it would
+have said `stored:` every time. `store` now decides in four phases, and the order is the contract:
+(1) the request could not be run at all — exit 2; (2) the request is understood and refused before
+anything is stored — exit 1; (3) the store itself, unchanged; (4) the stored commit turns out to be
+reachable — exit 1. **A request carrying a fault of kind (1) and a fault of kind (2) exits 2**, so
+a mistyped command never reads as a fact about the project. In phases 1 and 2 every ref under
+`refs/heads/`, `refs/tags/` and `refs/pipeline/` is the same before and after on both sides.
+
+The three refusals are: the ref already exists and `--replace` was not given (the message names the
+side that holds it — `exists on local`, `exists on origin`, or both); a path under
+`tests/heldback/` is tracked; and `<dir>`, once resolved, is the target's own `tests/acceptance`
+folder or below it. **What `origin` holds is asked of `origin`, now.** The default branch is the
+branch `origin` reports for its own `HEAD` in a single `ls-remote --symref` — not
+`pipeline.config.json`, not the target's remote-tracking copy, not a fixed name. All three wrong
+readings are planted with the opposite answer in one fixture (`S11`'s live case: the target sits on
+another branch, its copy of `origin`'s default branch predates the file, its committed config names
+`other`, and no branch called `main` exists anywhere), and each of the three reddens it.
+
+**The reachability check runs after the store, and leaves the set in place on both sides.** The
+commit is exposed when it is in the history of any `refs/heads/` or `refs/tags/` ref `origin` holds
+at that moment, or of any `refs/heads/`, `refs/tags/` or `refs/remotes/` ref in the target; being
+an ancestor counts, not only being the tip. Each offending ref gets one line —
+`exposed: origin <ref>` or `exposed: local <ref>` — and the tool exits 1 with no `stored:` line.
+Three decisions inside it are worth knowing. The set is **not** deleted: a planning session has to
+be able to look at what leaked, and deleting the evidence is what would make the check unusable.
+An annotated tag is named once, by its ref name, so the `^{}` spelling `ls-remote` uses for the
+commit inside it never reaches a message — and that peeled line is also what lets the common case
+answer without fetching anything. And the objects the check needs come from
+`git fetch --no-tags --refmap= origin <ref>...`, which brings objects and nothing else: **this
+check must not change the answer while asking it**, and without `--refmap=` the one fixture whose
+ancestry cannot be decided locally gains a remote-tracking ref, which is both a change to the
+target and a second, self-inflicted `exposed: local` line.
+
+Two smaller rules. A symbolic link anywhere below `<dir>` ends the walk with exit 2 naming its path
+relative to `<dir>`, and the weaker reason is the one that comes to mind first — a link is not a
+file, so git would store the target's path as the blob's content. The stronger one is that a link
+reaches *out*: `../../tests/acceptance` is a held-back set that is really the visible suite, and a
+link to an absolute path is a set that cannot be reproduced anywhere else. And `--replace` pushes
+with `--force`, because a replacement commit is parentless and every replacement is therefore a
+non-fast-forward by construction.
+
+The frozen suite is `tests/acceptance/repo-nb4/` (246 checks) and `scripts/test-heldback-store.sh`
+grew from nine sections to fourteen (440 checks in `tests/unit/heldback-store.test.js`, 27 `PASS`
+lines in the wrapper). `S10` to `S14` each carry an **authorised control through the same entry
+point and into the same fixture**, because every refusal in them is equally satisfied by a tool that
+refuses everything; the wrapper greps for those five controls by name, so dropping one is a `FAIL`
+rather than a quieter total. Twelve mutations were run against a copy of the tool and every one
+reddened the check meant for it: dropping `--refmap=`, naming both sides whatever is held, reading
+the stale remote-tracking copy, reading `defaultBranch` from the config, matching the *text* of
+`--from` instead of the resolved path, comparing tips instead of ancestry, skipping the local refs,
+keeping the `^{}` entries, ignoring symbolic links, accepting an empty set, hoisting the ref-exists
+refusal above the checks that need the repository, and pushing a replacement without `--force`.
+The last of those is why `S14` carries a second precedence case: an unknown option is refused by
+the argument parser before the target is opened, so only a `--from` that does not exist can show
+that the checks needing the repository still run before the refusals that need it too.
+
+**Still unbuilt when this step shipped:** nothing in this lineage's nine steps, but two things
+around it. `CLAUDE.md`'s roster of Docker-free suites still does not mention
+`test-heldback-store.sh` — outside this task's allowed files as it was outside the step below's,
+so the count there is still one short, and it is the roster a future container reads to decide
+whether it may run a suite at all. And nothing yet *calls* `heldback.js store` from a planning
+session: `PLANNING.md` does not name it, so the step that freezes a task's tests does not yet have
+a step that stores its held-back set.
 
 **Held-back tests, step eight of nine (`repo-h6w`, 2026-12-15): a planning session can put a
 held-back set where the runner looks for it.** Every step below this one consumes
@@ -48,7 +115,8 @@ stop them.
 
 The frozen suite is `tests/acceptance/repo-h6w/` (116 checks) and the new Docker-free suite is
 `scripts/test-heldback-store.sh` (195 checks in `tests/unit/heldback-store.test.js`, 16 `PASS`
-lines in the wrapper). Fifteen mutations were run against both before shipping; thirteen reddened
+lines in the wrapper — step nine grew both, see the entry at the top). Fifteen mutations were run
+against both before shipping; thirteen reddened
 both suites, and the two that did not are worth recording. Building a tree path with `path.sep`
 instead of a literal `/` is **unobservable on Linux**, where the host separator already is `/` —
 the spec marked it `[untested]` for that reason, the Windows half of the sweep is where the

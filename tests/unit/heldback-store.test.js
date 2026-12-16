@@ -19,6 +19,15 @@
 //   S7  refusals, each paired with an authorised control through the same entry point
 //   S8  nothing else in the target is touched, and the working directory is not the target
 //   S9  argument handling returns a number rather than ending the process
+//   S10 the ref already exists, and what `--replace` overwrites on each side
+//   S11 a path under tests/heldback/ is tracked — asked of `origin` now, not of any stored copy
+//   S12 <dir> resolves to the target's own tests/acceptance folder, or below it
+//   S13 the reachability check after the store: ancestry, annotated tags, and the refs it must
+//       not create while asking
+//   S14 could not run (exit 2), and its precedence over a refusal that also applies
+//
+// S10 to S14 each pair every refusal with an authorised control through the same entry point and
+// into the same fixture, because a tool that refuses everything satisfies the refusals alone.
 //
 // Docker-free, network-free and bd-free: every repository is a throwaway one under the OS temp
 // directory, every expected SHA is computed here from the file bytes, and the tool is always run
@@ -115,7 +124,7 @@ function treeId(node) {
   ])));
   return objectId('tree', body);
 }
-function expectedCommit(files, issueId, identity) {
+function treeNodeOf(files, issueId) {
   const root = new Map();
   for (const [rel, bytes] of files) {
     const parts = ['tests', 'heldback', issueId, ...rel.split('/')];
@@ -126,9 +135,40 @@ function expectedCommit(files, issueId, identity) {
     }
     node.set(parts[parts.length - 1], bytes);
   }
-  const text = `tree ${treeId(root)}\nauthor ${identity} ${DATE}\ncommitter ${identity} ${DATE}\n\n`
-    + `Held-back tests for ${issueId}\n`;
+  return root;
+}
+const MESSAGE = (issueId) => `Held-back tests for ${issueId}\n`;
+function expectedCommit(files, issueId, identity) {
+  const text = `tree ${treeId(treeNodeOf(files, issueId))}\nauthor ${identity} ${DATE}\n`
+    + `committer ${identity} ${DATE}\n\n${MESSAGE(issueId)}`;
   return objectId('commit', Buffer.from(text));
+}
+
+// ---- putting the very same commit into a repository without the tool ------------------------
+// Objects only, and no ref: the caller points a ref at the result or pushes it. This is what makes
+// the reachability section discriminating — the ref it plants is at the exact SHA the store is
+// about to produce, so the tool cannot pass by storing something else.
+const PIPELINE_ENV = {
+  GIT_AUTHOR_NAME: 'pipeline', GIT_AUTHOR_EMAIL: 'pipeline@localhost',
+  GIT_COMMITTER_NAME: 'pipeline', GIT_COMMITTER_EMAIL: 'pipeline@localhost',
+  GIT_AUTHOR_DATE: DATE, GIT_COMMITTER_DATE: DATE,
+};
+function plantTree(repo, node) {
+  const rows = [];
+  for (const [name, v] of node) {
+    if (v instanceof Map) { rows.push(`040000 tree ${plantTree(repo, v)}\t${name}`); continue; }
+    const h = spawnSync('git', ['hash-object', '-w', '--stdin', '--no-filters'], { cwd: repo, input: v, timeout: T_GIT });
+    if (h.status !== 0) throw new Error('fixture: git hash-object failed');
+    rows.push(`100644 blob ${h.stdout.toString().trim()}\t${name}`);
+  }
+  return must(repo, ['mktree'], { input: `${rows.join('\n')}\n` });
+}
+function plantCommit(repo, files, issueId, parent) {
+  const tree = plantTree(repo, treeNodeOf(files, issueId));
+  return must(repo, ['commit-tree', tree, ...(parent ? ['-p', parent] : [])], {
+    input: parent ? 'fixture: a child of the held-back commit\n' : MESSAGE(issueId),
+    env: { ...process.env, ...PIPELINE_ENV },
+  });
 }
 
 // ---- running the tool ------------------------------------------------------------------
@@ -141,20 +181,75 @@ const WRONG_IDENTITY = {
 function toolEnv(extra) {
   return { ...process.env, GIT_AUTHOR_DATE: DATE, GIT_COMMITTER_DATE: DATE, ...WRONG_IDENTITY, ...(extra || {}) };
 }
-function runTool(fx, args, extraEnv) {
-  const r = spawnSync(process.execPath, [TOOL, ...args], {
-    cwd: fx.elsewhere, env: toolEnv(extraEnv), timeout: T_TOOL,
-  });
+function runToolAt(cwd, args, extraEnv) {
+  const r = spawnSync(process.execPath, [TOOL, ...args], { cwd, env: toolEnv(extraEnv), timeout: T_TOOL });
   return {
     status: r.status,
     stdout: r.stdout ? r.stdout.toString('latin1') : '',
     stderr: r.stderr ? r.stderr.toString('latin1') : '',
   };
 }
+const runTool = (fx, args, extraEnv) => runToolAt(fx.elsewhere, args, extraEnv);
 const runStore = (fx, id, extraEnv) =>
   runTool(fx, ['store', '--repo', fx.target, '--issue', id, '--from', fx.dir], extraEnv);
-const hasStoredLine = (s) => String(s || '').split(/\r?\n/).some((l) => /^stored:/.test(l));
+// The standard request, from the second clone, with anything a case changes. `issue` defaults to
+// repo-abc and `cwd` to a clone that is NOT the target, so a tool reading the working directory
+// instead of --repo writes to the wrong repository and every expectation here fails.
+const request = (fx, o = {}) => ['store',
+  '--repo', o.repo === undefined ? fx.target : o.repo,
+  '--issue', o.issue === undefined ? 'repo-abc' : o.issue,
+  '--from', o.from === undefined ? fx.dir : o.from,
+  ...(o.extra || [])];
+const doStore = (fx, o = {}) => runToolAt(o.cwd || fx.elsewhere, request(fx, o), o.env);
+const lines = (s) => String(s || '').split(/\r?\n/);
+const hasStoredLine = (s) => lines(s).some((l) => /^stored:/.test(l));
 const hasALine = (s) => /\S/.test(String(s || ''));
+
+// ---- the three outcomes, each judged the same way everywhere ---------------------------------
+// "Nothing stored" is the invariant the refusals and the could-not-run cases share: every ref
+// under refs/heads/, refs/tags/ and refs/pipeline/ is the same on both sides before and after, and
+// standard output carries no line a caller would read as a success.
+const listings = (fx) => ({ t: refListing(fx.target), o: refListing(fx.origin) });
+function nothingStored(label, fx, w, r) {
+  check(`${label}: the target's ref listing is identical before and after`,
+    refListing(fx.target) === w.t && /^0\|/.test(w.t));
+  check(`${label}: origin's ref listing is identical before and after`,
+    refListing(fx.origin) === w.o && /^0\|/.test(w.o));
+  check(`${label}: standard output has no line starting "stored:"`, !hasStoredLine(r.stdout));
+}
+function refusedCase(label, fx, w, r, present, absent) {
+  check(`${label}: exits 1`, r.status === 1);
+  for (const p of present) check(`${label}: standard error contains "${p}"`, r.stderr.includes(p));
+  for (const a of absent || []) {
+    check(`${label}: standard error does not contain "${a}"`, r.status !== null && !r.stderr.includes(a));
+  }
+  nothingStored(label, fx, w, r);
+}
+function couldNotRunCase(label, fx, w, r) {
+  check(`${label}: exits 2`, r.status === 2);
+  check(`${label}: at least one line on standard error`, hasALine(r.stderr));
+  nothingStored(label, fx, w, r);
+}
+function storedCase(label, fx, r, sha, issueId = 'repo-abc') {
+  const ref = `${REF_PREFIX}${issueId}`;
+  check(`${label}: exits 0`, r.status === 0);
+  check(`${label}: standard output has the line "stored: ${ref}"`, lines(r.stdout).includes(`stored: ${ref}`));
+  check(`${label}: the ref in the target is the SHA computed here`, refSha(fx.target, ref) === sha);
+  check(`${label}: the ref in origin is the same SHA`, refSha(fx.origin, ref) === sha);
+}
+// The ref's history as "<sha> <parents...>" lines.
+function historyOf(repo, issueId = 'repo-abc') {
+  const h = git(repo, ['rev-list', '--parents', `${REF_PREFIX}${issueId}`]);
+  return h.status === 0 ? lines(h.stdout).filter(Boolean) : null;
+}
+function writeSet(dir, files) {
+  for (const [rel, bytes] of files) {
+    const full = path.join(dir, ...rel.split('/'));
+    fs.mkdirSync(path.dirname(full), { recursive: true });
+    fs.writeFileSync(full, bytes);
+  }
+  return dir;
+}
 
 // ---- fixture ------------------------------------------------------------------------------
 // <base>/origin.git  bare, branch trunk     <base>/target     the working clone
@@ -659,8 +754,11 @@ for (const [name, argv] of ${JSON.stringify([
     ['unsafe', ['store', '--repo', fx.target, '--issue', 'A-1', '--from', fx.dir]],
     ['no-command', []],
     ['unknown-command', ['fetch']],
-    ['unknown-flag', ['store', '--repo', fx.target, '--issue', 'repo-abc', '--from', fx.dir, '--replace']],
+    ['unknown-flag', ['store', '--repo', fx.target, '--issue', 'repo-abc', '--from', fx.dir, '--bogus']],
     ['missing-repo', ['store', '--issue', 'repo-abc', '--from', fx.dir]],
+    // --replace is an option now, so the call that was the "unknown flag" case has to move: this
+    // one is here to prove the flag is understood rather than merely tolerated.
+    ['replace', ['store', '--repo', fx.target, '--issue', 'repo-abc', '--from', fx.dir, '--replace']],
   ])}) {
   let v;
   try { const rc = m.main(argv); v = typeof rc + ':' + String(rc); } catch (e) { v = 'threw: ' + String(e && e.message); }
@@ -675,10 +773,11 @@ fs.writeFileSync(${JSON.stringify(result)}, JSON.stringify(steps));
   check('S9 the probe process ran every call and exited 0', run.status === 0);
   check('S9 main returns the number 0 for a valid store', steps.valid === 'number:0');
   check('S9 main returns the number 2 for an unsafe id', steps.unsafe === 'number:2');
-  check('S9 the process survived both calls, so main ended nothing',
-    Object.keys(steps).length === 6);
-  // The remaining "could not run" cases belong to the next task, which may name their reasons
-  // differently; what must hold here is only that each is a non-zero number and creates nothing.
+  check('S9 main returns the number 0 for a store with --replace', steps.replace === 'number:0');
+  check('S9 the process survived every call, so main ended nothing',
+    Object.keys(steps).length === 7);
+  // What must hold for the rest is only that each is a non-zero number and creates nothing; which
+  // code each one carries is S14's business.
   for (const name of ['no-command', 'unknown-command', 'unknown-flag', 'missing-repo']) {
     check(`S9 main returns a non-zero number for ${name}`,
       /^number:[1-9][0-9]*$/.test(String(steps[name])));
@@ -686,6 +785,419 @@ fs.writeFileSync(${JSON.stringify(result)}, JSON.stringify(steps));
   check('S9 none of those created a ref in origin',
     show(fx.origin, ['for-each-ref', '--format=%(refname)', 'refs/pipeline'])
       === `0|${REF_PREFIX}repo-abc\n`);
+});
+
+// The two sets the safety sections store: one to replace the standard set with, and one small
+// enough that a fixture outside the target costs nothing.
+const REPLACEMENT = [
+  ['y.js', Buffer.from('module.exports = "y";\n')],
+  ['z/w.js', Buffer.from('module.exports = "w";\n')],
+];
+const ONE = [['one.js', Buffer.from('module.exports = 1;\n')]];
+const TRACKED = 'tests/heldback/other/t.js';
+const TRACKED_MSG = 'tests/heldback/ is tracked';
+function writeTracked(repo) {
+  const f = path.join(repo, ...TRACKED.split('/'));
+  fs.mkdirSync(path.dirname(f), { recursive: true });
+  fs.writeFileSync(f, '// fixture: a held-back file that got tracked\n');
+}
+
+// ================================================================================================
+// S10 — the ref already exists, and --replace
+// ================================================================================================
+section('S10', () => {
+  const ref = `${REF_PREFIX}repo-abc`;
+  const both = tryFixture('s10-both', STANDARD, {});
+  if (both) {
+    // The control first, and it is what makes every refusal below mean anything: the same request
+    // into the same fixture stores, so a tool that refuses everything cannot pass this section.
+    const first = runStore(both, 'repo-abc');
+    storedCase('S10 control: the first store into a clean fixture', both, first,
+      expectedCommit(STANDARD, 'repo-abc', PIPELINE_ID));
+    const w = listings(both);
+    refusedCase('S10 a second store after a successful one', both, w, runStore(both, 'repo-abc'),
+      ['exists on local', 'exists on origin']);
+
+    const dir2 = writeSet(path.join(both.base, 'held2'), REPLACEMENT);
+    const want = expectedCommit(REPLACEMENT, 'repo-abc', PIPELINE_ID);
+    const r = doStore(both, { from: dir2, extra: ['--replace'] });
+    storedCase('S10 --replace with a different file set', both, r, want);
+    check('S10 --replace left a SHA different from the one it replaced',
+      refSha(both.target, ref) === want && want !== expectedCommit(STANDARD, 'repo-abc', PIPELINE_ID));
+    for (const [side, repo] of [['the target', both.target], ['origin', both.origin]]) {
+      const h = historyOf(repo);
+      check(`S10 after --replace the ref's history in ${side} is one commit with no parent`,
+        !!h && h.length === 1 && /^[0-9a-f]{40}$/.test(h[0]));
+      const entries = treeEntries(repo, ref);
+      check(`S10 after --replace the tree in ${side} lists the new set's two paths only`,
+        !!entries && JSON.stringify([...entries.keys()].sort())
+          === JSON.stringify(['tests/heldback/repo-abc/y.js', 'tests/heldback/repo-abc/z/w.js']));
+    }
+  }
+  // Each side on its own. These two are the only fixtures that can tell "the message names the
+  // side that holds it" apart from "the message names both whenever either holds it": the absent
+  // phrase is the discriminating half, and it is the half a fixture holding both cannot see.
+  const localOnly = tryFixture('s10-local', STANDARD, {});
+  if (localOnly) {
+    must(localOnly.target, ['update-ref', ref, 'HEAD']);
+    check('S10 fixture: the ref exists only in the target',
+      refSha(localOnly.target, ref) !== '' && refSha(localOnly.origin, ref) === '');
+    const w = listings(localOnly);
+    refusedCase('S10 the ref exists only in the target', localOnly, w, runStore(localOnly, 'repo-abc'),
+      ['exists on local'], ['exists on origin']);
+    storedCase('S10 --replace when only the target holds the ref', localOnly,
+      doStore(localOnly, { extra: ['--replace'] }), expectedCommit(STANDARD, 'repo-abc', PIPELINE_ID));
+  }
+  const originOnly = tryFixture('s10-origin', STANDARD, {});
+  if (originOnly) {
+    // Pushing by ref name makes no ref in the target, which is what gives this case its own shape.
+    must(originOnly.target, ['push', '--quiet', 'origin', `HEAD:${ref}`]);
+    check('S10 fixture: the ref exists only in origin',
+      refSha(originOnly.target, ref) === '' && refSha(originOnly.origin, ref) !== '');
+    const w = listings(originOnly);
+    refusedCase('S10 the ref exists only in origin', originOnly, w, runStore(originOnly, 'repo-abc'),
+      ['exists on origin'], ['exists on local']);
+    const want = expectedCommit(STANDARD, 'repo-abc', PIPELINE_ID);
+    storedCase('S10 --replace when only origin holds the ref', originOnly,
+      doStore(originOnly, { extra: ['--replace'] }), want);
+  }
+  const fresh = tryFixture('s10-fresh', STANDARD, {});
+  if (fresh) {
+    storedCase('S10 --replace for an id never stored', fresh, doStore(fresh, { extra: ['--replace'] }),
+      expectedCommit(STANDARD, 'repo-abc', PIPELINE_ID));
+  }
+});
+
+// ================================================================================================
+// S11 — a path under tests/heldback/ is tracked
+// ================================================================================================
+section('S11', () => {
+  const committed = tryFixture('s11-committed', STANDARD, {});
+  if (committed) {
+    writeTracked(committed.target);
+    must(committed.target, ['add', TRACKED]);
+    must(committed.target, ['commit', '--quiet', '-m', 'fixture: a tracked held-back file']);
+    check('S11 fixture: the file is committed on the target\'s current branch and not pushed',
+      show(committed.target, ['ls-tree', '-r', '--name-only', 'HEAD', '--', 'tests/heldback']) === `0|${TRACKED}\n`
+      && show(committed.origin, ['ls-tree', '-r', '--name-only', 'refs/heads/trunk', '--', 'tests/heldback']) === '0|');
+    const w = listings(committed);
+    refusedCase('S11 committed on the current branch, not pushed', committed, w,
+      runStore(committed, 'repo-abc'), [TRACKED_MSG]);
+  }
+  const staged = tryFixture('s11-staged', STANDARD, {});
+  if (staged) {
+    writeTracked(staged.target);
+    must(staged.target, ['add', TRACKED]);
+    check('S11 fixture: the file is staged and not committed',
+      show(staged.target, ['ls-files', '--', 'tests/heldback']) === `0|${TRACKED}\n`
+      && show(staged.target, ['ls-tree', '-r', '--name-only', 'HEAD', '--', 'tests/heldback']) === '0|');
+    const w = listings(staged);
+    refusedCase('S11 only staged with git add', staged, w, runStore(staged, 'repo-abc'), [TRACKED_MSG]);
+  }
+  // The discriminating fixture of the whole section. The file is on origin's default branch as
+  // origin holds it NOW, and every wrong way of answering "which branch is that, and what is on
+  // it" is planted here with the opposite answer: the target is on another branch, its own copy of
+  // origin's trunk predates the file, its committed pipeline.config.json names "other", and no
+  // branch called main exists for a hard-coded name to find.
+  const live = tryFixture('s11-default', STANDARD, {});
+  if (live) {
+    fs.writeFileSync(path.join(live.target, 'pipeline.config.json'), '{\n  "defaultBranch": "other"\n}\n');
+    must(live.target, ['add', 'pipeline.config.json']);
+    must(live.target, ['commit', '--quiet', '-m', 'fixture: a config that names another branch']);
+    must(live.target, ['push', '--quiet', 'origin', 'trunk']);
+    must(live.target, ['checkout', '--quiet', '-b', 'other']);
+    must(live.target, ['push', '--quiet', '-u', 'origin', 'other']);
+    must(live.elsewhere, ['pull', '--quiet', '--ff-only', 'origin', 'trunk']);
+    writeTracked(live.elsewhere);
+    must(live.elsewhere, ['add', TRACKED]);
+    must(live.elsewhere, ['commit', '--quiet', '-m', 'fixture: a tracked held-back file']);
+    must(live.elsewhere, ['push', '--quiet', 'origin', 'trunk']);
+
+    check('S11 fixture: origin\'s HEAD points to trunk and the file is on it now',
+      show(live.origin, ['symbolic-ref', 'HEAD']) === '0|refs/heads/trunk\n'
+      && show(live.origin, ['ls-tree', '-r', '--name-only', 'refs/heads/trunk', '--', 'tests/heldback']) === `0|${TRACKED}\n`);
+    const stale = refSha(live.target, 'refs/remotes/origin/trunk');
+    check('S11 fixture: the target is on other, and its own copy of origin\'s trunk is out of date',
+      show(live.target, ['symbolic-ref', 'HEAD']) === '0|refs/heads/other\n'
+      && stale !== '' && stale !== refSha(live.origin, 'refs/heads/trunk')
+      && show(live.target, ['ls-tree', '-r', '--name-only', 'refs/remotes/origin/trunk', '--', 'tests/heldback']) === '0|');
+    check('S11 fixture: the file is neither committed on the current branch nor staged, nor on origin\'s other',
+      show(live.target, ['ls-tree', '-r', '--name-only', 'HEAD', '--', 'tests/heldback']) === '0|'
+      && show(live.target, ['ls-files', '--', 'tests/heldback']) === '0|'
+      && show(live.origin, ['ls-tree', '-r', '--name-only', 'refs/heads/other', '--', 'tests/heldback']) === '0|');
+    check('S11 fixture: the committed pipeline.config.json names another branch, and no branch named main exists',
+      (git(live.target, ['show', 'HEAD:pipeline.config.json']).stdout || '').includes('"defaultBranch": "other"')
+      && [live.target, live.origin, live.elsewhere].every((repo) => {
+        const all = show(repo, ['for-each-ref', '--format=%(refname)']);
+        return /^0\|/.test(all) && !/\/main$/m.test(all);
+      }));
+    const w = listings(live);
+    refusedCase('S11 on origin\'s default branch now, with the target elsewhere and its copy stale',
+      live, w, runStore(live, 'repo-abc'), [TRACKED_MSG]);
+  }
+  // The control: the same file, on a branch of origin that is not the default one, is allowed.
+  const side = tryFixture('s11-side', STANDARD, {});
+  if (side) {
+    must(side.elsewhere, ['checkout', '--quiet', '-b', 'side']);
+    writeTracked(side.elsewhere);
+    must(side.elsewhere, ['add', TRACKED]);
+    must(side.elsewhere, ['commit', '--quiet', '-m', 'fixture: a held-back file on a side branch']);
+    must(side.elsewhere, ['push', '--quiet', 'origin', 'side']);
+    must(side.target, ['fetch', '--quiet', 'origin']);
+    check('S11 fixture: the file is on origin\'s branch side and not on trunk',
+      show(side.origin, ['ls-tree', '-r', '--name-only', 'refs/heads/side', '--', 'tests/heldback']) === `0|${TRACKED}\n`
+      && show(side.origin, ['ls-tree', '-r', '--name-only', 'refs/heads/trunk', '--', 'tests/heldback']) === '0|');
+    storedCase('S11 control: the file only on a non-default branch of origin still stores', side,
+      runStore(side, 'repo-abc'), expectedCommit(STANDARD, 'repo-abc', PIPELINE_ID));
+  }
+});
+
+// ================================================================================================
+// S12 — <dir> is the target's tests/acceptance folder, or below it
+// ================================================================================================
+const INSIDE_MSG = '--from is inside tests/acceptance';
+section('S12', () => {
+  const fx = tryFixture('s12', STANDARD, {});
+  if (fx) {
+    const acc = path.join(fx.target, 'tests', 'acceptance');
+    fs.mkdirSync(path.join(acc, 'repo-abc'), { recursive: true });
+    fs.writeFileSync(path.join(acc, 'top.js'), '// fixture: top\n');
+    fs.writeFileSync(path.join(acc, 'repo-abc', 't.js'), '// fixture: t\n');
+    // Three spellings of the same folder, and the third is the one that separates a rule about the
+    // resolved path from a rule about the text of the argument: "." does not contain the words.
+    for (const [what, o] of [
+      ['at', { from: acc }],
+      ['below', { from: path.join(acc, 'repo-abc') }],
+      ['a relative "." started inside it', { from: '.', cwd: path.join(acc, 'repo-abc') }],
+    ]) {
+      const w = listings(fx);
+      refusedCase(`S12 --from the target's tests/acceptance (${what})`, fx, w, doStore(fx, o), [INSIDE_MSG]);
+    }
+    // The control, and the reason the rule is about the target's folder rather than about the text:
+    // a folder outside the target with tests/acceptance in its own path is stored.
+    const outside = writeSet(path.join(fx.elsewhere, 'tests', 'acceptance', 'x'), ONE);
+    storedCase('S12 control: --from a folder outside the target with the same text in its path', fx,
+      doStore(fx, { from: outside }), expectedCommit(ONE, 'repo-abc', PIPELINE_ID));
+  }
+});
+
+// ================================================================================================
+// S13 — the reachability check, after storing
+// ================================================================================================
+// Every ref under refs/heads/, refs/tags/ and refs/remotes/ in the target, with its object: the
+// check must create none of these, and a fetch that brings objects without `--refmap=` and
+// `--no-tags` creates exactly one of them, which is the mutation this snapshot exists to catch.
+const allTargetRefs = (repo) => show(repo, ['for-each-ref', '--format=%(refname) %(objectname)',
+  'refs/heads', 'refs/tags', 'refs/remotes']);
+function exposedCase(fx, label, expected) {
+  const before = allTargetRefs(fx.target);
+  const want = expectedCommit(STANDARD, 'repo-abc', PIPELINE_ID);
+  const r = runStore(fx, 'repo-abc');
+  const err = lines(r.stderr);
+  check(`S13 ${label}: exits 1`, r.status === 1);
+  check(`S13 ${label}: standard output has no line starting "stored:"`, !hasStoredLine(r.stdout));
+  for (const e of expected) check(`S13 ${label}: "${e}" is one whole line of standard error`, err.includes(e));
+  check(`S13 ${label}: the stored ref is left in place on both sides`,
+    refSha(fx.target, `${REF_PREFIX}repo-abc`) === want && refSha(fx.origin, `${REF_PREFIX}repo-abc`) === want);
+  check(`S13 ${label}: the check created or moved no branch, tag or remote-tracking ref in the target`,
+    allTargetRefs(fx.target) === before && /^0\|/.test(before));
+  return { r, err };
+}
+section('S13', () => {
+  const want = expectedCommit(STANDARD, 'repo-abc', PIPELINE_ID);
+  const leak = tryFixture('s13-branch', STANDARD, {});
+  if (leak) {
+    const planted = plantCommit(leak.elsewhere, STANDARD, 'repo-abc');
+    must(leak.elsewhere, ['push', '--quiet', 'origin', `${planted}:refs/heads/leak`]);
+    check('S13 fixture: origin has a branch at the SHA the store will produce, unknown to the target',
+      planted === want && refSha(leak.origin, 'refs/heads/leak') === want
+      && git(leak.target, ['cat-file', '-e', want]).status !== 0);
+    const { err } = exposedCase(leak, 'origin has a branch at the commit', ['exposed: origin refs/heads/leak']);
+    check('S13 origin branch: exactly one line of standard error starts "exposed: origin"',
+      err.filter((l) => /^exposed: origin/.test(l)).length === 1);
+  }
+  const tag = tryFixture('s13-tag', STANDARD, {});
+  if (tag) {
+    const planted = plantCommit(tag.elsewhere, STANDARD, 'repo-abc');
+    must(tag.elsewhere, ['tag', '-a', '-m', 'fixture: an annotated tag', 'leaktag', planted]);
+    must(tag.elsewhere, ['push', '--quiet', 'origin', 'refs/tags/leaktag']);
+    check('S13 fixture: origin has an annotated tag on the commit, listed twice by ls-remote',
+      planted === want && show(tag.origin, ['cat-file', '-t', 'refs/tags/leaktag']) === '0|tag\n'
+      && /\trefs\/tags\/leaktag\^\{\}$/m.test(git(tag.target, ['ls-remote', 'origin']).stdout || ''));
+    const { err } = exposedCase(tag, 'origin has an annotated tag on the commit', ['exposed: origin refs/tags/leaktag']);
+    check('S13 annotated tag: no line of standard error contains ^{}', !err.some((l) => l.includes('^{}')));
+    check('S13 annotated tag: the target has no tag beyond the one its fixture made',
+      show(tag.target, ['for-each-ref', '--format=%(refname)', 'refs/tags']) === '0|refs/tags/v1\n');
+  }
+  // Being an ancestor counts, not only being the tip — and this is the one fixture where the check
+  // cannot answer from the objects it already has, so it is what proves the fetch brings objects
+  // and nothing else.
+  const desc = tryFixture('s13-descendant', STANDARD, {});
+  if (desc) {
+    const planted = plantCommit(desc.elsewhere, STANDARD, 'repo-abc');
+    const child = plantCommit(desc.elsewhere, STANDARD, 'repo-abc', planted);
+    must(desc.elsewhere, ['push', '--quiet', 'origin', `${child}:refs/heads/descendant`]);
+    check('S13 fixture: origin has a branch at a child of the commit, and no ref at the commit itself',
+      planted === want && child !== want && refSha(desc.origin, 'refs/heads/descendant') === child
+      && !lines(git(desc.origin, ['for-each-ref', '--format=%(objectname)']).stdout).includes(want));
+    exposedCase(desc, 'origin has a branch whose history only contains the commit',
+      ['exposed: origin refs/heads/descendant']);
+  }
+  const local = tryFixture('s13-local', STANDARD, {});
+  if (local) {
+    const planted = plantCommit(local.target, STANDARD, 'repo-abc');
+    const names = ['refs/heads/mine', 'refs/tags/localtag', 'refs/remotes/elsewhere/kept'];
+    for (const n of names) must(local.target, ['update-ref', n, planted]);
+    check('S13 fixture: the target has a branch, a tag and a remote-tracking ref at the commit, origin none',
+      planted === want && names.every((n) => refSha(local.target, n) === want && refSha(local.origin, n) === ''));
+    const { err } = exposedCase(local, 'the target has a branch, a tag and a remote-tracking ref at the commit',
+      names.map((n) => `exposed: local ${n}`));
+    check('S13 local refs: no line of standard error starts "exposed: origin"',
+      !err.some((l) => /^exposed: origin/.test(l)));
+    check('S13 local refs: exactly three lines of standard error start "exposed:"',
+      err.filter((l) => /^exposed:/.test(l)).length === 3);
+  }
+  // The control: without a ref reaching it, the identical request stores and says nothing.
+  const clean = tryFixture('s13-control', STANDARD, {});
+  if (clean) {
+    const r = runStore(clean, 'repo-abc');
+    storedCase('S13 control: nothing reaches the commit', clean, r, want);
+    check('S13 control: the check wrote no "exposed:" line', !lines(r.stderr).some((l) => /^exposed:/.test(l)));
+  }
+});
+
+// ================================================================================================
+// S14 — could not run (exit 2), and its precedence over a refusal
+// ================================================================================================
+section('S14', () => {
+  // The argument faults create nothing by construction, so one fixture answers for all of them and
+  // each is still watched for a ref appearing on either side.
+  const fx = tryFixture('s14-args', STANDARD, {});
+  if (fx) {
+    const argCases = [
+      ['no arguments at all', () => [], 'elsewhere'],
+      ['an unknown sub-command with otherwise valid options',
+        (f) => ['frobnicate', '--repo', f.target, '--issue', 'repo-abc', '--from', f.dir], 'elsewhere'],
+      ['an unknown option', (f) => [...request(f), '--bogus'], 'elsewhere'],
+      ['an option given with no value', (f) => ['store', '--repo', f.target, '--from', f.dir, '--issue'], 'elsewhere'],
+      ['no --repo, started inside the target', (f) => ['store', '--issue', 'repo-abc', '--from', f.dir], 'target'],
+      ['no --issue', (f) => ['store', '--repo', f.target, '--from', f.dir], 'elsewhere'],
+      ['no --from, started inside <dir>', (f) => ['store', '--repo', f.target, '--issue', 'repo-abc'], 'dir'],
+      ['--replace given twice', (f) => [...request(f), '--replace', '--replace'], 'elsewhere'],
+    ];
+    for (const [what, argv, cwd] of argCases) {
+      const w = listings(fx);
+      couldNotRunCase(`S14 ${what}`, fx, w, runToolAt(fx[cwd], argv(fx)));
+    }
+    // What --from names. An empty folder and a folder of empty folders are the same fault by the
+    // time a tree is assembled — git cannot represent either — so both are refused before anything
+    // is hashed rather than silently storing a commit with an empty tree.
+    const fromCases = [
+      ['--from names a path that does not exist', path.join(fx.base, 'no-such-folder')],
+      ['--from names a file', path.join(fx.dir, 'B.js')],
+      ['--from names an empty folder', fs.mkdirSync(path.join(fx.base, 'empty')) || path.join(fx.base, 'empty')],
+      ['--from names a folder holding only empty folders', (() => {
+        const hollow = path.join(fx.base, 'hollow');
+        fs.mkdirSync(path.join(hollow, 'a', 'b'), { recursive: true });
+        fs.mkdirSync(path.join(hollow, 'c'));
+        return hollow;
+      })()],
+    ];
+    for (const [what, from] of fromCases) {
+      const w = listings(fx);
+      couldNotRunCase(`S14 ${what}`, fx, w, doStore(fx, { from }));
+    }
+    // The control: the same fixture, untouched by any of the above, still stores.
+    storedCase('S14 control: a correct request into the same fixture', fx, runStore(fx, 'repo-abc'),
+      expectedCommit(STANDARD, 'repo-abc', PIPELINE_ID));
+  }
+
+  // A symbolic link below <dir>, whatever it points to. This is the half the frozen suite recorded
+  // as untested on the Windows host, where an ordinary account cannot create one at all.
+  if (process.platform === 'win32') {
+    console.log('ok - S14 (skipped) this host cannot create a symbolic link without a privilege an ordinary account lacks');
+    checks += 1;
+  } else {
+    const links = tryFixture('s14-links', STANDARD, {});
+    if (links) {
+      fs.mkdirSync(path.join(links.dir, 'sub'), { recursive: true });
+      fs.symlinkSync(path.join('..', 'B.js'), path.join(links.dir, 'sub', 'link.js'));
+      const w = listings(links);
+      const r = doStore(links);
+      couldNotRunCase('S14 <dir> holds a symbolic link to a file', links, w, r);
+      check('S14 symbolic link to a file: standard error names its path relative to <dir>',
+        r.stderr.includes('sub/link.js'));
+
+      fs.rmSync(path.join(links.dir, 'sub'), { recursive: true, force: true });
+      const real = path.join(links.base, 'linked-folder');
+      fs.mkdirSync(real, { recursive: true });
+      fs.writeFileSync(path.join(real, 'inner.js'), '// fixture: behind a link\n');
+      fs.symlinkSync(real, path.join(links.dir, 'linkdir'));
+      const w2 = listings(links);
+      const r2 = doStore(links);
+      couldNotRunCase('S14 <dir> holds a symbolic link to a folder', links, w2, r2);
+      check('S14 symbolic link to a folder: standard error names the link', r2.stderr.includes('linkdir'));
+      check('S14 symbolic link to a folder: the file behind it was not stored instead',
+        !r2.stdout.includes('inner.js'));
+      fs.rmSync(path.join(links.dir, 'linkdir'), { recursive: true, force: true });
+      storedCase('S14 control: the same folder stores once the links are gone', links,
+        doStore(links), expectedCommit(STANDARD, 'repo-abc', PIPELINE_ID));
+    }
+  }
+
+  // The target and origin. Each of these removes or breaks one of the two repositories, so each
+  // needs its own fixture.
+  const plain = tryFixture('s14-plain', STANDARD, {});
+  if (plain) {
+    const dir = path.join(plain.base, 'plain');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'note.txt'), 'not a repository\n');
+    const w = listings(plain);
+    couldNotRunCase('S14 --repo names a plain directory', plain, w, doStore(plain, { repo: dir }));
+    check('S14 plain directory: it was not turned into a repository', !fs.existsSync(path.join(dir, '.git')));
+  }
+  const noRemote = tryFixture('s14-noorigin', STANDARD, {});
+  if (noRemote) {
+    must(noRemote.target, ['remote', 'remove', 'origin']);
+    const w = listings(noRemote);
+    couldNotRunCase('S14 the target has no origin remote', noRemote, w, runStore(noRemote, 'repo-abc'));
+  }
+  const badUrl = tryFixture('s14-badurl', STANDARD, {});
+  if (badUrl) {
+    must(badUrl.target, ['remote', 'set-url', 'origin', fwd(path.join(badUrl.base, 'no-such-origin.git'))]);
+    const w = listings(badUrl);
+    couldNotRunCase('S14 origin\'s path does not exist', badUrl, w, runStore(badUrl, 'repo-abc'));
+  }
+  const gone = tryFixture('s14-gone', STANDARD, {});
+  if (gone) {
+    must(gone.origin, ['symbolic-ref', 'HEAD', 'refs/heads/gone']);
+    check('S14 fixture: origin\'s HEAD names a branch it does not hold, and origin still answers reads',
+      refSha(gone.origin, 'refs/heads/gone') === ''
+      && /\trefs\/heads\/trunk$/m.test(git(gone.target, ['ls-remote', 'origin']).stdout || ''));
+    const w = listings(gone);
+    couldNotRunCase('S14 origin\'s HEAD names no branch origin holds', gone, w, runStore(gone, 'repo-abc'));
+    // The control for this one is the fixture's own repair: nothing else about it was wrong.
+    must(gone.origin, ['symbolic-ref', 'HEAD', 'refs/heads/trunk']);
+    storedCase('S14 control: the same request once origin\'s HEAD names a branch it holds', gone,
+      runStore(gone, 'repo-abc'), expectedCommit(STANDARD, 'repo-abc', PIPELINE_ID));
+  }
+  // Precedence: one fixture with a fault of each kind. Without the ordering this is a 1.
+  const both = tryFixture('s14-precedence', STANDARD, {});
+  if (both) {
+    const first = runStore(both, 'repo-abc');
+    check('S14 fixture: the first store exits 0, so the ref now exists on both sides',
+      first.status === 0 && refSha(both.target, `${REF_PREFIX}repo-abc`) !== ''
+      && refSha(both.origin, `${REF_PREFIX}repo-abc`) !== '');
+    const w = listings(both);
+    couldNotRunCase('S14 precedence: the ref exists AND an unknown option was given (2, not 1)',
+      both, w, doStore(both, { extra: ['--bogus'] }));
+    // The same precedence, one phase deeper: an unknown option is refused by the argument parser
+    // before the target is even opened, so it cannot tell whether the checks that need the
+    // repository run before the refusals that need it too. A --from that does not exist can.
+    const w2 = listings(both);
+    couldNotRunCase('S14 precedence: the ref exists AND --from does not exist (2, not 1)',
+      both, w2, doStore(both, { from: path.join(both.base, 'no-such-folder') }));
+  }
 });
 
 try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* best effort */ }
