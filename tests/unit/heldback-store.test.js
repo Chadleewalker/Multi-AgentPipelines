@@ -19,6 +19,15 @@
 //   S7  refusals, each paired with an authorised control through the same entry point
 //   S8  nothing else in the target is touched, and the working directory is not the target
 //   S9  argument handling returns a number rather than ending the process
+//   S10 the ref already exists, and what `--replace` overwrites on each side
+//   S11 a path under tests/heldback/ is tracked — asked of `origin` now, not of any stored copy
+//   S12 <dir> resolves to the target's own tests/acceptance folder, or below it
+//   S13 the reachability check after the store: ancestry, annotated tags, and the refs it must
+//       not create while asking
+//   S14 could not run (exit 2), and its precedence over a refusal that also applies
+//
+// S10 to S14 each pair every refusal with an authorised control through the same entry point and
+// into the same fixture, because a tool that refuses everything satisfies the refusals alone.
 //
 // Docker-free, network-free and bd-free: every repository is a throwaway one under the OS temp
 // directory, every expected SHA is computed here from the file bytes, and the tool is always run
