@@ -108,7 +108,7 @@ bash scripts/e2e.sh            # add --keep to leave branches and PRs up for ins
 bash scripts/test-verifier.sh
 bash scripts/test-runner-container.sh
 
-# the twenty suites that need no Docker — seconds, safe to run anywhere, even in a container
+# the twenty-one suites that need no Docker — seconds, safe to run anywhere, even in a container
 bash scripts/test-runner-memory.sh
 bash scripts/test-changelog.sh     # DESIGN.md §12 row identity (CHANGELOG_FILE re-aims it)
 bash scripts/test-sanitize.sh      # publication hygiene (SANITIZE_FIXTURE_DIR re-aims it)
@@ -129,6 +129,7 @@ bash scripts/test-forge.sh         # GitHub vs GitLab review requests — argv, 
 bash scripts/test-scope-gate.sh    # the host file-scope gate
 bash scripts/test-workspace-cleanup.sh # runner clones and verifier worktrees are removed
 bash scripts/test-uninstall-write-protection.sh # narrowly remove retired host hooks with backup and drift checks
+bash scripts/test-coding-instructions.sh # what the code-phase prompt asks the agent for beyond the verifier's gate (change-log row `coding-instructions`)
 ```
 
 Reading the corpus itself is `node scripts/audit-runs.js` — a pure reader that prints one
@@ -405,6 +406,17 @@ the pipeline working on the pipeline's own code. The rules:
   `HTTP://Models.Example.Test:8080/v1` with every "the address is gone" check still green,
   so the discriminating fixtures are the ones whose planted case DIFFERS from the config's
   (change-log row `model-endpoint`).
+  And `sh scripts/test-coding-instructions.sh` (`tests/unit/coding-instructions.test.js`), which
+  drives `pipeline/entrypoint.sh` with a stub agent and a stub verifier in a throwaway
+  `PIPELINE_DIR`: run it if you touch the prompt either agent phase writes, because what the
+  code phase asks for beyond the verifier's gate — a test of the agent's own for each behaviour,
+  and a comment already in an edited file left whole — is INSTRUCTION rather than gate, so every
+  way of losing it is silent. The run still passes, the verifier still certifies, and the only
+  evidence is a generated prompt nobody reads. It therefore asserts the generated
+  `.run/prompt-<N>.md`, never the source of `entrypoint.sh`, where a shell comment would satisfy
+  it vacuously; it pins the statements as FIXED text by driving three different task specs and
+  a retry attempt through one header comparison; and it keeps the documentation phase clear of
+  them, since that phase edits documents only (change-log row `coding-instructions`).
   Any new Docker-free suite belongs beside them in
   `tests/unit/`, and its seam stub must be a `.js` file invoked through
   `process.execPath`, never a `#!/bin/sh` script: `spawnSync` without a shell fails such a

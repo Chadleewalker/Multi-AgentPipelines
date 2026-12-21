@@ -92,6 +92,19 @@ while :; do
     echo "NEVER modify tests/acceptance/ or any frozen path - the verifier fails the task if you do."
     echo "Do not run git commit; the scaffolding commits for you."
     echo "Done means: the frozen acceptance tests under tests/acceptance/$ISSUE_ID/ pass."
+    # What "done" does not say (§4 item 3, change-log row `coding-instructions`): the frozen tests
+    # are the floor the verifier can check, not the whole job. These three statements are
+    # FIXED text on every attempt of every task — nothing here reads the issue to decide
+    # whether to include them, because a prompt that varies with the spec is a prompt whose
+    # absence nobody notices. Statement 2's own condition is written out for the agent to
+    # apply, so the file-scope boundary is respected without the scaffolding parsing it.
+    # The documentation phase below does NOT get statements 2 and 3: it edits documents only.
+    echo "Passing those tests is the minimum the verifier checks. It is not the whole job."
+    echo "Give every behaviour this task adds at least one test of your own that exercises it,"
+    echo "in the place this project already keeps its tests. If the task spec has an Allowed"
+    echo "implementation files list, do this only when a test file is in that list."
+    echo "Do not delete or shorten a comment that was already in a file you edit. You may add"
+    echo "to one."
     # Memory out-channel (§3.6): the agent proposes, the host files it after exit.
     echo "If you learn something worth keeping for future tasks in this project, record it with:"
     echo "  node $PIPE/status.js note \"<insight>\""

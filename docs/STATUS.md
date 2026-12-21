@@ -4,9 +4,24 @@ Where the build actually is. Update this when something changes — it is the fi
 session reads to pick up the thread, and unlike a machine-local memory folder it travels
 with the repo.
 
-_Last updated: 2026-12-16_
+_Last updated: 2026-12-21_
 
 ## Where things stand
+
+**The coding prompt asks for more than the verifier checks (`repo-vl8`, 2026-12-21).** The
+code-phase prompt defined done as "the frozen acceptance tests pass" and asked for nothing
+else. It now carries three fixed statements immediately after that line, on every attempt of
+every task: that passing those tests is the minimum and not the whole job; that each behaviour
+the task adds gets a test of the agent's own, in the place the project already keeps its tests,
+and only when the task's allowed-files list (if any) names a test file; and that a comment
+already in an edited file is not deleted or shortened. The text is fixed — nothing reads the
+task spec to decide whether to include it, and statement 2's own condition is written out for
+the agent to apply — because a prompt that varies with the spec is one whose absence nobody
+notices. The documentation phase is unchanged: it edits documents only, so it gains neither of
+the last two. These are **instructions, never gates** (change-log row `coding-instructions`):
+the verifier, the outcome vocabulary, the status file and the exit codes are exactly as they
+were, and a run whose agent ignores all three still passes. What that costs is that losing them
+is silent, which is what `scripts/test-coding-instructions.sh` exists to notice.
 
 **Held-back tests, step nine of nine (`repo-nb4`, 2026-12-16): the storage tool refuses the
 requests that would publish a set the agent can read.** The step below this one could store a set
@@ -2121,9 +2136,10 @@ design's central bet, and it is the first day it paid out repeatedly.
 
 ## Test suites
 
-All but twenty-four drive real Docker and share one network, so they must never run
+All but twenty-five drive real Docker and share one network, so they must never run
 concurrently
-(`test-runner-memory.sh`, `test-changelog.sh`, `test-sanitize.sh`, `test-heldback.sh`,
+(`test-coding-instructions.sh`,
+`test-runner-memory.sh`, `test-changelog.sh`, `test-sanitize.sh`, `test-heldback.sh`,
 `test-heldback-required.sh`, `test-heldback-store.sh`,
 `test-agent-hooks.sh`, `test-network-names.sh`, `test-proxy-rules.sh`,
 `test-model-endpoint.sh`, `test-lock.sh`,
@@ -2189,11 +2205,12 @@ editing the sweep. Flags: `--list`, `--only <substr>`, `--skip <substr>`, `--fai
 | `scripts/test-workspace-cleanup.sh` | runner clone cleanup on setup failure, task completion, and error; explicit keep behavior; PR verifier task and fork-point worktree cleanup |
 | `scripts/test-workspace-no-local.sh` | a task workspace never contains the held-back commit (change-log row `held-back-tests`) — against a plain-folder-path remote holding a commit under `refs/pipeline/heldback/<id>`, the commit and its test blob absent while a default clone of the same remote still carries both, no `refs/pipeline/` ref and no borrowed alternate object store, and preparation otherwise unchanged (returned fields, the tag, forced LF under a hostile global `autocrlf`, `.run/issue.md`, the `.run/` exclusion, the `-r2` suffix) |
 | `scripts/test-uninstall-write-protection.sh` | retired host-hook removal preserves unrelated settings, backs up the exact before bytes, refuses ambiguous layouts and drift, and supports recovery |
+| `scripts/test-coding-instructions.sh` | what the code phase asks for beyond the verifier's gate (change-log row `coding-instructions`) — `pipeline/entrypoint.sh` driven with a stub agent and a stub verifier: the three statements present, in order, in the *generated* `.run/prompt-<N>.md` header rather than in the script's source; immediately after the "Done means" line with the line that used to follow it still following and nothing else between; identical for a spec with no allowed-files list, one naming a test file, one naming none, a run carrying a project-memory export, and a retry attempt; absent from the documentation-phase prompt, which edits documents only; and the run itself unchanged (exit codes, recorded attempts, the retry's verifier feedback, neither other phase's marker string in a code-phase header) |
 | `scripts/test-heldback-required.sh` | the endpoint-mode held-back requirement (change-log row `held-back-tests`, task `repo-ku6`) — `runner/heldback-required.js` and `runQueue`: which refs count against both decoys (the tail-matching branch and the neighbouring id), a failed check kept distinct from an empty answer, the query time bound proven by a stand-in that *answers* after twenty seconds rather than hanging, and, through the real `runQueue`, that a skipped task is left alone (no Beads call names it, `bd memories` is called once per task that *ran*, and its skip line is the only log entry traced to it), that the queue-summary line still lists it, that `skipped` is absent rather than empty when nothing was skipped, that default mode asks the remote nothing, and that git's message reaches neither `run.json` nor `report.md` |
 | `scripts/test-heldback-store.sh` | the planning-side held-back store (change-log row `held-back-tests`, task `repo-h6w`) — `scripts/heldback.js`: the commit's SHA against the suite's own arithmetic rather than the tool's answer, mode `100644` for a source file the host marked executable, byte fidelity against a target configured with `core.autocrlf=true` *and* a `.gitattributes` declaring every path `text eol=crlf` (with the control that proves the same bytes **do** change when added through that target's index, so "unchanged" is a property of the tool and not of git), forward-slash tree paths three folders deep and sorted by the byte order of the full path, empty folders at every depth leaving nothing, the identity rule in all four states with a wrong `GIT_AUTHOR_*` planted on every run, the refusals each paired with an authorised control through the same entry point, a rejected push leaving the ref on neither side while an earlier stored set survives, that the target's HEAD/branches/tags/index/status/working tree are byte-identical before and after, and that the second clone the tool was *started in* gains neither the ref nor the commit |
 | `scripts/test-heldback.sh` | the host-side held-back runner (change-log row `held-back-tests`) — an exactly-matched ref against its near misses, a blob-level export that survives a tree demanding CRLF, the held-back prefix stripped with the neighbouring id excluded, the fork point's `verifyCommand`, both streams in one untrimmed 1500-character tail, the four credentials deleted from Docker's environment, and the task workspace unchanged; and since `repo-13o` the no-verdict half — each of the eight reason codes with its exact key set, a container that did not start, the time cap and the one `docker kill` it issues, that it always resolves, and both folders gone with `ws.dir` untouched |
 
-**`scripts/test-runner-memory.sh` is one of the twenty-four suites that need no Docker**
+**`scripts/test-runner-memory.sh` is one of the twenty-five suites that need no Docker**
 (repo-dhp): it
 drives both §3.6 memory channels plus the `shouldFileMemory` outcome gate through the
 `PIPELINE_BD_CMD` seam, so it runs anywhere — including inside a task container, where
