@@ -92,6 +92,9 @@ while :; do
     echo "NEVER modify tests/acceptance/ or any frozen path - the verifier fails the task if you do."
     echo "Do not run git commit; the scaffolding commits for you."
     echo "Done means: the frozen acceptance tests under tests/acceptance/$ISSUE_ID/ pass."
+    echo "Passing those tests is the minimum the verifier checks. It is not the whole job."
+    echo "Give every behaviour this task adds at least one test of your own that exercises it, in the place this project already keeps its tests. If the task spec has an Allowed implementation files list, do this only when a test file is in that list."
+    echo "Do not delete or shorten a comment that was already in a file you edit. You may add to one."
     # Memory out-channel (§3.6): the agent proposes, the host files it after exit.
     echo "If you learn something worth keeping for future tasks in this project, record it with:"
     echo "  node $PIPE/status.js note \"<insight>\""
