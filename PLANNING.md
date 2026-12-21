@@ -92,6 +92,16 @@ The five fields:
   cites nothing is scope creep (§3.1).
 - **Attempt log** — starts empty; the runner appends to it during runs.
 
+**Two things the coding prompt leaves to this step** (change-log row `coding-instructions`).
+The prompt asks the agent for tests of its own and for kept comments, in fixed words; it cannot
+know which documents a task touches, and it defers to the task's file list:
+
+- **When a task changes behaviour a document describes, a criterion names that document**, and
+  where practical a frozen test checks it (for example, that the README names a new option). A
+  document nobody named is a document the agent may fairly leave alone.
+- **When the agent's own tests are wanted, the allowed-files list includes the test file.**
+  Without it the prompt's own-tests instruction is switched off for that task, by design.
+
 Label the task **trivial / medium / hard**, and split anything bigger than one PR the
 user can review in a few minutes (§3.2). Note dependencies between tasks. The label is
 a proposal — it appears in the approval pass (step 5) and the user may change it, since
