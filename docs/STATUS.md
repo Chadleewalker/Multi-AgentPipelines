@@ -2652,3 +2652,5 @@ reach `run.js`'s log line at all (it sits behind `loadToken` and the Docker pref
 `--dry-run` returns before the task loop), so the spec named this Docker suite as the
 thing that covers it instead of pretending a frozen test could. Checking it before merge —
 and again on `main` — is what that admission is for.
+
+`runner/comments.js` exports `removedComments`, which finds the comment lines a branch removed (change-log row `comments-removed`).
