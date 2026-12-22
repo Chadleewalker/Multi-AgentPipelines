@@ -75,7 +75,7 @@ on the shared base image, and `bd init` — [`PLANNING.md`](PLANNING.md) walks t
 | `PLANNING.md` | how a spec and its frozen tests get written and approved |
 | `docs/STATUS.md` | current state, gotchas, what's next |
 | `advisors/` | the specialist registry — one charter per critic/advisor lens |
-| `runner/` | the host-side orchestrator — plain JavaScript, no dependencies, no LLM |
+| `runner/` | the host-side orchestrator — plain JavaScript, no dependencies, no LLM. Some of it only *describes* a finished task rather than deciding anything: `runner/comments.js` compares a task's fork point with the branch it produced and answers which comment lines the branch removed, which is evidence on the run record for a reviewer and never a verdict |
 | `pipeline/` | what runs *inside* a container: entrypoint, verifier, agent stubs |
 | `schemas/` | the three frozen contracts between separately-built components |
 | `docker/` | the pinned base image and the allowlist proxy sidecar |

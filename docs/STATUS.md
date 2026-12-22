@@ -4,9 +4,65 @@ Where the build actually is. Update this when something changes — it is the fi
 session reads to pick up the thread, and unlike a machine-local memory folder it travels
 with the repo.
 
-_Last updated: 2026-12-21_
+_Last updated: 2026-12-22_
 
 ## Where things stand
+
+**Which comment lines a branch removed (`repo-ycr`, 2026-12-22).** A new module,
+`runner/comments.js`, exports one function — `removedComments({ dir, forkPoint })` — which
+compares the commit at `forkPoint` with the commit at `HEAD` and answers
+`{ ok: true, count, files }`, or `{ ok: false, error }` in one of three fixed words
+(`bad-arguments`, `unknown-commit`, `git-failed`) so that nothing git printed and no path on
+the host reaches a record a reviewer reads. `count` is every removed comment line; `files`
+holds a bounded sample — at most fifty lines over all files, each cut to its first 200
+characters — so a `count` above the number of recorded lines is how a reader knows lines were
+left out. **Nothing calls it yet**: the caller is the next task, which has the runner record
+the answer for each finished task, and this one changes no run.
+
+It is **evidence, never a gate** (DESIGN.md §3.5). The rules read lines rather than languages,
+and the module's own closing comment lists what that costs: a slash-style code line beginning
+`*` and a `#` line inside a Python string are counted as comments, a comment following code on
+the same line and the inner lines of a block comment are missed, and a re-wrapped comment reads
+as removed. Each of those is a reason an LLM judge over this finding would void the
+three-attempt cap, and a count plus a sample on the run record cannot.
+
+Three decisions are what make the answer the same wherever it is asked. It reads **committed
+content only**, through `git cat-file` from the object store — never the working tree and never
+the index — because the reference host's checkout is CRLF while every container sees LF, so a
+reader that looked at files on disk would answer differently on the two machines for the same
+pair of commits, and a staged edit no commit records would move it again. It **deletes every
+environment variable that could name another repository** (`GIT_DIR`, `GIT_WORK_TREE`,
+`GIT_COMMON_DIR`, `GIT_INDEX_FILE`, `GIT_OBJECT_DIRECTORY`,
+`GIT_ALTERNATE_OBJECT_DIRECTORIES`) from each git child rather than declining to set them,
+because this process inherits whatever launched it and an inherited `GIT_DIR` answers
+completely, correctly and about the wrong code. And every git call **names its own
+`maxBuffer`**: an overrun is not a hang and not an exception — `spawnSync` reports `ENOBUFS`
+with status 0 and a truncated stdout — so a reader without one answers with a well-formed list
+of comments the branch never removed, which is the plausible-and-wrong shape `CLAUDE.md` warns
+about. There is also no partial answer: one changed, ordinary file whose content cannot be read
+ends the whole thing as `git-failed`, because a count that silently omitted a file is a smaller
+number of exactly the same shape.
+
+The frozen suite is `tests/acceptance/repo-ycr/` (57 checks, every case one pair of commits in
+its own throwaway bare repository). The re-runnable half is
+`scripts/test-comments.sh` — 87 checks in `tests/unit/comments.test.js`, Docker-free,
+network-free and `bd`-free, so it runs inside a task container. It carries three things the
+frozen directory does not: each of the six redirecting variables refused **beside a control
+proving the variable really does move a plain git command** in that fixture (without it, "the
+answer did not change" is equally true of a variable git ignores), a two-megabyte file that
+overruns the default `spawnSync` buffer, and the recorded sample cut at exactly the fiftieth
+line **on a file boundary**, where an off-by-one is invisible to a fixture that cuts mid-file.
+Twenty mutations were run against a copy of the module before shipping and every one reddened
+the check meant for it — dropping the `maxBuffer` key, not deleting the git variables, sorting
+paths by JavaScript's default order rather than by UTF-8 bytes, cutting at code units, dropping
+the first-line `#!` rule, keeping the byte-order mark, dropping or over-dropping the trailing
+carriage return, not collapsing inner whitespace, examining a file holding a NUL byte, skipping
+an unreadable file instead of failing, reporting a line with no letter or number, counting only
+the `HEAD` side's comment lines, resolving a tree as a commit, and treating a git failure as
+success. Three mutations moved nothing and are recorded as such in the suite: the mode-only
+guard, `--no-renames` (plumbing does not honour `diff.renames`, so it is belt-and-braces) and
+the dash-leading `forkPoint` guard, which this git would refuse anyway — what the check pins
+there is the answer, not the guard.
 
 **The coding prompt asks for more than the verifier checks (`repo-vl8`, 2026-12-21).** The
 code-phase prompt defined done as "the frozen acceptance tests pass" and asked for nothing
@@ -2136,9 +2192,9 @@ design's central bet, and it is the first day it paid out repeatedly.
 
 ## Test suites
 
-All but twenty-five drive real Docker and share one network, so they must never run
+All but twenty-six drive real Docker and share one network, so they must never run
 concurrently
-(`test-coding-instructions.sh`,
+(`test-coding-instructions.sh`, `test-comments.sh`,
 `test-runner-memory.sh`, `test-changelog.sh`, `test-sanitize.sh`, `test-heldback.sh`,
 `test-heldback-required.sh`, `test-heldback-store.sh`,
 `test-agent-hooks.sh`, `test-network-names.sh`, `test-proxy-rules.sh`,
@@ -2206,11 +2262,12 @@ editing the sweep. Flags: `--list`, `--only <substr>`, `--skip <substr>`, `--fai
 | `scripts/test-workspace-no-local.sh` | a task workspace never contains the held-back commit (change-log row `held-back-tests`) — against a plain-folder-path remote holding a commit under `refs/pipeline/heldback/<id>`, the commit and its test blob absent while a default clone of the same remote still carries both, no `refs/pipeline/` ref and no borrowed alternate object store, and preparation otherwise unchanged (returned fields, the tag, forced LF under a hostile global `autocrlf`, `.run/issue.md`, the `.run/` exclusion, the `-r2` suffix) |
 | `scripts/test-uninstall-write-protection.sh` | retired host-hook removal preserves unrelated settings, backs up the exact before bytes, refuses ambiguous layouts and drift, and supports recovery |
 | `scripts/test-coding-instructions.sh` | what the code phase asks for beyond the verifier's gate (change-log row `coding-instructions`) — `pipeline/entrypoint.sh` driven with a stub agent and a stub verifier: the three statements present, in order, in the *generated* `.run/prompt-<N>.md` header rather than in the script's source; immediately after the "Done means" line with the line that used to follow it still following and nothing else between; identical for a spec with no allowed-files list, one naming a test file, one naming none, a run carrying a project-memory export, and a retry attempt; absent from the documentation-phase prompt, which edits documents only; and the run itself unchanged (exit codes, recorded attempts, the retry's verifier feedback, neither other phase's marker string in a code-phase header) |
+| `scripts/test-comments.sh` | which comment lines a branch removed (change-log row `comments-removed`) — `runner/comments.js` against throwaway bare repositories built with git plumbing: both comment styles and the first-line `#!` rule, a comment kept by any line of the same file and by no other file, text that is trimmed and whitespace-collapsed with only the space and the tab counting, one trailing carriage return dropped and only one, every examined name and the near misses either side of each, additions/deletions/renames/links/submodules/NUL-bearing files left alone, paths in UTF-8 byte order where JavaScript's default order disagrees, the sample cut at exactly the fiftieth line on a file boundary, the 200 counted in code points, committed content only against a CRLF clone with a staged and an unstaged edit, each of the six redirecting git variables refused beside a control proving the variable really does move a plain git command, every refusal answered rather than thrown, one unreadable file ending the whole answer rather than shrinking it, and a two-megabyte file that overruns the output buffer a careless reader gets for free |
 | `scripts/test-heldback-required.sh` | the endpoint-mode held-back requirement (change-log row `held-back-tests`, task `repo-ku6`) — `runner/heldback-required.js` and `runQueue`: which refs count against both decoys (the tail-matching branch and the neighbouring id), a failed check kept distinct from an empty answer, the query time bound proven by a stand-in that *answers* after twenty seconds rather than hanging, and, through the real `runQueue`, that a skipped task is left alone (no Beads call names it, `bd memories` is called once per task that *ran*, and its skip line is the only log entry traced to it), that the queue-summary line still lists it, that `skipped` is absent rather than empty when nothing was skipped, that default mode asks the remote nothing, and that git's message reaches neither `run.json` nor `report.md` |
 | `scripts/test-heldback-store.sh` | the planning-side held-back store (change-log row `held-back-tests`, task `repo-h6w`) — `scripts/heldback.js`: the commit's SHA against the suite's own arithmetic rather than the tool's answer, mode `100644` for a source file the host marked executable, byte fidelity against a target configured with `core.autocrlf=true` *and* a `.gitattributes` declaring every path `text eol=crlf` (with the control that proves the same bytes **do** change when added through that target's index, so "unchanged" is a property of the tool and not of git), forward-slash tree paths three folders deep and sorted by the byte order of the full path, empty folders at every depth leaving nothing, the identity rule in all four states with a wrong `GIT_AUTHOR_*` planted on every run, the refusals each paired with an authorised control through the same entry point, a rejected push leaving the ref on neither side while an earlier stored set survives, that the target's HEAD/branches/tags/index/status/working tree are byte-identical before and after, and that the second clone the tool was *started in* gains neither the ref nor the commit |
 | `scripts/test-heldback.sh` | the host-side held-back runner (change-log row `held-back-tests`) — an exactly-matched ref against its near misses, a blob-level export that survives a tree demanding CRLF, the held-back prefix stripped with the neighbouring id excluded, the fork point's `verifyCommand`, both streams in one untrimmed 1500-character tail, the four credentials deleted from Docker's environment, and the task workspace unchanged; and since `repo-13o` the no-verdict half — each of the eight reason codes with its exact key set, a container that did not start, the time cap and the one `docker kill` it issues, that it always resolves, and both folders gone with `ws.dir` untouched |
 
-**`scripts/test-runner-memory.sh` is one of the twenty-five suites that need no Docker**
+**`scripts/test-runner-memory.sh` is one of the twenty-six suites that need no Docker**
 (repo-dhp): it
 drives both §3.6 memory channels plus the `shouldFileMemory` outcome gate through the
 `PIPELINE_BD_CMD` seam, so it runs anywhere — including inside a task container, where

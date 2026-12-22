@@ -108,7 +108,7 @@ bash scripts/e2e.sh            # add --keep to leave branches and PRs up for ins
 bash scripts/test-verifier.sh
 bash scripts/test-runner-container.sh
 
-# the twenty-one suites that need no Docker — seconds, safe to run anywhere, even in a container
+# the twenty-two suites that need no Docker — seconds, safe to run anywhere, even in a container
 bash scripts/test-runner-memory.sh
 bash scripts/test-changelog.sh     # DESIGN.md §12 row identity (CHANGELOG_FILE re-aims it)
 bash scripts/test-sanitize.sh      # publication hygiene (SANITIZE_FIXTURE_DIR re-aims it)
@@ -130,6 +130,7 @@ bash scripts/test-scope-gate.sh    # the host file-scope gate
 bash scripts/test-workspace-cleanup.sh # runner clones and verifier worktrees are removed
 bash scripts/test-uninstall-write-protection.sh # narrowly remove retired host hooks with backup and drift checks
 bash scripts/test-coding-instructions.sh # what the code-phase prompt asks the agent for beyond the verifier's gate (change-log row `coding-instructions`)
+bash scripts/test-comments.sh      # which comment lines a branch removed — the rules, the committed-content-only reading, and the bounds (change-log row `comments-removed`)
 ```
 
 Reading the corpus itself is `node scripts/audit-runs.js` — a pure reader that prints one
@@ -417,6 +418,18 @@ the pipeline working on the pipeline's own code. The rules:
   it vacuously; it pins the statements as FIXED text by driving three different task specs and
   a retry attempt through one header comparison; and it keeps the documentation phase clear of
   them, since that phase edits documents only (change-log row `coding-instructions`).
+  And `sh scripts/test-comments.sh` (`tests/unit/comments.test.js`), which builds throwaway bare
+  repositories under the OS temp directory with git plumbing: run it if you touch
+  `runner/comments.js`, because every way of getting a removed-comment finding wrong ANSWERS
+  rather than failing. A reader that lost its output bound does not hang — `spawnSync` reports
+  an overrun as `ENOBUFS` with status 0 and a TRUNCATED stdout, so half a file comes back as a
+  well-formed list of comments the branch never removed; a reader that looked at the working
+  tree rather than the object store answers differently on the CRLF reference host and in an LF
+  container for the same pair of commits; and a reader that inherited `GIT_DIR` from the
+  container that launched it answers completely, correctly, and about another repository. Each
+  of the six redirecting variables is refused beside a control proving the variable really does
+  move a plain git command, because "the answer did not change" is otherwise equally true of a
+  variable git ignores (change-log row `comments-removed`).
   Any new Docker-free suite belongs beside them in
   `tests/unit/`, and its seam stub must be a `.js` file invoked through
   `process.execPath`, never a `#!/bin/sh` script: `spawnSync` without a shell fails such a
